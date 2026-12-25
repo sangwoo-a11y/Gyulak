@@ -47,11 +47,11 @@ function playerId() {
   return id;
 }
 
-export const topOnline = (kind, n) => call('top_scores', { p_kind: kind, p_limit: n });
+export const topOnline = (kind, n) => call('gyulak_top_scores', { p_kind: kind, p_limit: n });
 
 // 반환값: { score, place, best }
 export async function submitOnline(r) {
-  const [row] = await call('submit_score', {
+  const [row] = await call('gyulak_submit_score', {
     p_player: playerId(), p_kind: r.kind, p_nick: r.nick, p_clean: r.clean,
     p_longest: r.longest, p_snaps: r.snaps, p_bursts: r.bursts, p_seconds: r.seconds,
   });

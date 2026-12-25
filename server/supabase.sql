@@ -1,7 +1,8 @@
 -- 귤락 온라인 랭킹. Supabase의 SQL Editor에 전체를 붙여 넣고 한 번 실행한다.
 -- 다시 실행해도 기록은 지워지지 않는다.
+-- 다른 앱이 쓰는 프로젝트에 넣어도 된다. gyulak_ 로 시작하는 것만 만들고 나머지는 건드리지 않는다.
 
-create table if not exists public.scores (
+create table if not exists public.gyulak_scores (
   player     uuid        not null,  -- 브라우저마다 만든 임의 번호. 밖으로 내보내지 않는다.
   kind       text        not null,
   nick       text        not null,
@@ -11,13 +12,13 @@ create table if not exists public.scores (
   updated_at timestamptz not null default now(),
   primary key (player, kind)
 );
-create index if not exists scores_rank on public.scores (kind, score desc, updated_at);
+create index if not exists gyulak_scores_rank on public.gyulak_scores (kind, score desc, updated_at);
 
 -- 표는 직접 읽거나 쓸 수 없고, 아래 두 함수로만 다룬다.
-alter table public.scores enable row level security;
-revoke all on public.scores from public, anon, authenticated;
+alter table public.gyulak_scores enable row level security;
+revoke all on public.gyulak_scores from public, anon, authenticated;
 
-create or replace function public.submit_score(
+create or replace function public.gyulak_submit_score(
   p_player uuid, p_kind text, p_nick text,
   p_clean int, p_longest numeric, p_snaps int, p_bursts int, p_seconds int
 ) returns table (score int, place int, best boolean)
@@ -45,9 +46,9 @@ begin
   -- 점수는 서버에서 다시 계산한다. src/main.js의 식과 같아야 한다.
   v_score := greatest(0, round(p_clean * 10 + p_longest * 20 - p_snaps * 5 - p_bursts * 40))::int;
 
-  select s.score into v_old from public.scores s where s.player = p_player and s.kind = p_kind;
+  select s.score into v_old from public.gyulak_scores s where s.player = p_player and s.kind = p_kind;
 
-  insert into public.scores as s (player, kind, nick, score, clean, longest)
+  insert into public.gyulak_scores as s (player, kind, nick, score, clean, longest)
   values (p_player, p_kind, v_nick, v_score, p_clean, p_longest)
   on conflict (player, kind) do update
     set nick = excluded.nick,
@@ -61,22 +62,22 @@ begin
     select v_score,
            (1 + count(*))::int,
            v_old is null or v_score > v_old
-    from public.scores s
+    from public.gyulak_scores s
     where s.kind = p_kind and (s.score > v_best or (s.score = v_best and s.updated_at < v_at));
 end $$;
 
-create or replace function public.top_scores(p_kind text, p_limit int default 10)
+create or replace function public.gyulak_top_scores(p_kind text, p_limit int default 10)
 returns table (nick text, score int)
 language sql stable security definer set search_path = '' as $$
-  select s.nick, s.score from public.scores s
+  select s.nick, s.score from public.gyulak_scores s
   where s.kind = p_kind
   order by s.score desc, s.updated_at
   limit least(greatest(coalesce(p_limit, 10), 1), 50)
 $$;
 
-revoke all on function public.submit_score(uuid, text, text, int, numeric, int, int, int) from public;
-revoke all on function public.top_scores(text, int) from public;
-grant execute on function public.submit_score(uuid, text, text, int, numeric, int, int, int) to anon, authenticated;
-grant execute on function public.top_scores(text, int) to anon, authenticated;
+revoke all on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int) from public;
+revoke all on function public.gyulak_top_scores(text, int) from public;
+grant execute on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int) to anon, authenticated;
+grant execute on function public.gyulak_top_scores(text, int) to anon, authenticated;
 
 notify pgrst, 'reload schema';
