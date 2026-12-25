@@ -309,6 +309,7 @@ canvas.addEventListener('pointerdown', (e) => {
       const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
       Object.assign(input, { mode: 'pith', at, normal, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, at), target: node.p.clone(), world: at.clone(), offset: null });
       game.tilt = 0;
+      game.turned = false; // 직접 돌린 뒤에는 다음 귤락을 잡을 때까지 저절로 돌리지 않는다
       game.pith.grab(node);
       input.offset = at.clone().sub(ray.ray.intersectPlane(input.plane, new THREE.Vector3()));
       sfx.pop(0.2);
@@ -334,8 +335,16 @@ canvas.addEventListener('pointermove', (e) => {
     input.mode = dx > dy ? 'spin' : 'peel';
   }
   if (input.mode === 'spin') {
+    // 처음 움직인 방향으로 고정한다. 애매하면 좌우로 본다.
+    if (!input.axis) {
+      const dx = Math.abs(e.clientX - input.x), dy = Math.abs(e.clientY - input.y);
+      if (Math.hypot(dx, dy) < 6) return;
+      input.axis = dy > dx * 1.4 ? 'y' : 'x';
+    }
     const k = 0.0062;
-    spin.set((e.clientX - input.x) * k, (e.clientY - input.y) * k);
+    if (input.axis === 'x') spin.set((e.clientX - input.x) * k, 0);
+    else spin.set(0, (e.clientY - input.y) * k);
+    game.turned = true;
     rotate(spin.x, spin.y);
   } else if (input.mode === 'peel') {
     const d = Math.hypot(e.clientX - input.sx, e.clientY - input.sy) / (Math.min(innerWidth, innerHeight) * 0.42);
@@ -357,8 +366,8 @@ canvas.addEventListener('pointermove', (e) => {
 function rotate(dx, dy) {
   if (game.phase === 'peel' || game.phase === 'home') { shell.rotation.y += dx; fruit.rotation.y = shell.rotation.y; return; }
   game.tilt = 0;
-  const q = new THREE.Quaternion();
-  fruit.quaternion.premultiply(q.setFromAxisAngle(_v.set(0, 1, 0), dx)).premultiply(q.setFromAxisAngle(_v.set(1, 0, 0), dy)).normalize();
+  const q = new THREE.Quaternion(); // 화면의 위쪽·오른쪽 축으로 돌려야 끄는 방향 그대로 움직인다
+  fruit.quaternion.premultiply(q.setFromAxisAngle(_v.setFromMatrixColumn(camera.matrixWorld, 1), dx)).premultiply(q.setFromAxisAngle(_v.setFromMatrixColumn(camera.matrixWorld, 0), dy)).normalize();
 }
 
 function release() {
@@ -508,7 +517,7 @@ function follow(dt) {
     if (angle > 0.75) turnToward(dir, dt * Math.min(1.8, (angle - 0.75) * 3));
     return;
   }
-  if (input || spin.lengthSq() > 1e-6 || game.tilt > 0) { game.idle = 0; game.goal = null; return; }
+  if (input || spin.lengthSq() > 1e-6 || game.tilt > 0 || game.turned) { game.idle = 0; game.goal = null; return; }
   game.idle += dt;
   if (!game.goal && game.idle > 0.5) {
     game.idle = 0;
