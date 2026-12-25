@@ -112,7 +112,7 @@ function load() {
   const table = { center: fruit.position, heightAt: (x, z) => peel.heightAt(x, z) };
   game = {
     kind, phase: 'home', flesh: makeFlesh(kind), peel, pith: new Pith(kind, random, table),
-    longest: 0, longs: 0, snaps: 0, bursts: 0, began: 0, tilt: 0, tornSound: 0, idle: 0, goal: null,
+    longest: 0, longs: 0, snaps: 0, bursts: 0, began: 0, yaw: 0, pitch: 0, level: false, tornSound: 0, idle: 0, goal: null,
   };
   fruit.add(game.flesh);
   shell.add(game.peel.group);
@@ -185,7 +185,7 @@ function listRanks(title, list, empty = '아직 기록이 없어요. 첫 기록�
 
 function toPith() {
   game.phase = 'pith';
-  game.tilt = 0.75; // 꼭지 쪽이 보이게 기울인다
+  game.level = true; // 결이 세로로 서도록 살짝 눕힌다
   $('hint').textContent = '귤락을 잡고 천천히 당기세요. 귤락이 없는 곳을 끌면 귤이 돌아가요.';
   $('live').classList.remove('only-time');
   $('finish').textContent = '여기까지 까기';
@@ -308,7 +308,7 @@ canvas.addEventListener('pointerdown', (e) => {
       const at = node.p.clone().applyMatrix4(fruit.matrixWorld);
       const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
       Object.assign(input, { mode: 'pith', at, normal, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, at), target: node.p.clone(), world: at.clone(), offset: null });
-      game.tilt = 0;
+      game.level = false;
       game.turned = false; // 직접 돌린 뒤에는 다음 귤락을 잡을 때까지 저절로 돌리지 않는다
       game.pith.grab(node);
       input.offset = at.clone().sub(ray.ray.intersectPlane(input.plane, new THREE.Vector3()));
@@ -363,11 +363,14 @@ canvas.addEventListener('pointermove', (e) => {
   input.y = e.clientY;
 });
 
+// 지구본처럼 돌린다. 좌우(yaw)는 꼭지 축, 위아래(pitch)는 화면 가로축이라 꼭지가 옆으로 넘어가지 않는다.
+const PITCH_MIN = -1.4, PITCH_MAX = 0.35, PITCH_LEVEL = -0.3;
 function rotate(dx, dy) {
-  if (game.phase === 'peel' || game.phase === 'home') { shell.rotation.y += dx; fruit.rotation.y = shell.rotation.y; return; }
-  game.tilt = 0;
-  const q = new THREE.Quaternion(); // 화면의 위쪽·오른쪽 축으로 돌려야 끄는 방향 그대로 움직인다
-  fruit.quaternion.premultiply(q.setFromAxisAngle(_v.setFromMatrixColumn(camera.matrixWorld, 1), dx)).premultiply(q.setFromAxisAngle(_v.setFromMatrixColumn(camera.matrixWorld, 0), dy)).normalize();
+  game.yaw += dx;
+  if (game.phase === 'peel' || game.phase === 'home') shell.rotation.y = game.yaw;
+  else game.pitch = THREE.MathUtils.clamp(game.pitch + dy, PITCH_MIN, PITCH_MAX);
+  if (dy) game.level = false;
+  fruit.rotation.set(game.pitch, game.yaw, 0, 'XYZ');
 }
 
 function release() {
@@ -435,7 +438,7 @@ paintMute();
 function aim(w, h, sx, sy, scale, near = 5.2) {
   camera.aspect = w / h;
   const dist = Math.max(6.2, near / camera.aspect) * scale;
-  camera.position.set(0, 0.85 + dist * 0.66, dist * 0.75);
+  camera.position.set(0, 0.85 + dist * 0.5, dist * 0.866); // 30도 위에서 내려다본다
   camera.lookAt(0, 0.85, 0);
   camera.setViewOffset(w, h, -sx * w, sy * h, w, h);
   camera.updateMatrixWorld();
@@ -500,13 +503,15 @@ function handle(ev) {
 }
 
 const _view = new THREE.Vector3(), _dir = new THREE.Vector3();
-// 알맹이의 dir(로컬) 쪽이 카메라를 향하도록 최대 step 라디안만큼 돌린다.
+// 알맹이의 dir(로컬) 쪽이 카메라를 향하도록 최대 step 라디안만큼 돌리고, 남은 각도를 돌려준다.
 function turnToward(dir, step) {
-  _dir.copy(dir).applyQuaternion(fruit.quaternion).normalize();
-  const angle = _dir.angleTo(_view);
-  const axis = new THREE.Vector3().crossVectors(_dir, _view);
-  if (axis.lengthSq() < 1e-8) axis.set(0, 1, 0);
-  fruit.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis.normalize(), Math.min(angle, step))).normalize();
+  const side = Math.hypot(dir.x, dir.z); // 꼭지에 가까울수록 좌우 회전은 의미가 없다
+  const yaw = Math.atan2(-dir.x, dir.z);
+  const dYaw = Math.atan2(Math.sin(yaw - game.yaw), Math.cos(yaw - game.yaw)) * side;
+  const pitch = Math.atan2(dir.y, side) - Math.asin(_view.y);
+  const dPitch = THREE.MathUtils.clamp(pitch, PITCH_MIN, PITCH_MAX) - game.pitch;
+  const angle = Math.hypot(dYaw, dPitch);
+  if (angle > 1e-4) { const k = Math.min(1, step / angle); rotate(dYaw * k, dPitch * k); }
   return angle;
 }
 
@@ -520,7 +525,7 @@ function follow(dt) {
     if (angle > 0.75) turnToward(dir, dt * Math.min(1.8, (angle - 0.75) * 3));
     return;
   }
-  if (input || spin.lengthSq() > 1e-6 || game.tilt > 0 || game.turned) { game.idle = 0; game.goal = null; return; }
+  if (input || spin.lengthSq() > 1e-6 || game.level || game.turned) { game.idle = 0; game.goal = null; return; }
   game.idle += dt;
   if (!game.goal && game.idle > 0.5) {
     game.idle = 0;
@@ -544,14 +549,14 @@ function frame(now) {
   }
   if (!input) {
     if (spin.lengthSq() > 1e-7) { rotate(spin.x, spin.y); spin.multiplyScalar(Math.exp(-dt * 5)); }
-    if (game.phase === 'done') fruit.rotateOnWorldAxis(_v.set(0, 1, 0), dt * 0.4);
+    if (game.phase === 'done') rotate(dt * 0.4, 0);
     if (game.phase === 'home') rotate(dt * 0.25, 0);
   }
   if (game.phase === 'pith') follow(dt);
-  if (game.tilt > 0) {
-    const d = Math.min(game.tilt, dt * 1.2);
-    game.tilt -= d;
-    fruit.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(_v.set(1, 0, 0), d));
+  if (game.level) {
+    game.pitch = Math.max(PITCH_LEVEL, game.pitch - dt * 0.5);
+    if (game.pitch === PITCH_LEVEL) game.level = false;
+    rotate(0, 0);
   }
   fruit.updateMatrixWorld();
 
