@@ -324,6 +324,8 @@ export class Pith {
     return this.edges.reduce((s, e) => s + (e.alive && !e.a.gone ? e.rest : 0), 0);
   }
   get clean() { return 1 - this.remaining / this.total; }
+  // 표시용 퍼센트. 하나라도 남아 있으면 100이 되지 않는다.
+  get percent() { return this.remaining > 0 ? Math.min(99, Math.floor(this.clean * 100)) : 100; }
 
   draw(matrix, hover) {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();

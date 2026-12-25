@@ -196,7 +196,7 @@ function finish() {
   if (game.phase !== 'pith') return;
   release();
   game.phase = 'done';
-  const clean = Math.round(game.pith.clean * 100);
+  const clean = game.pith.percent;
   const { snaps, bursts, longs, kind } = game;
   const longest = Math.round(game.longest * 10) / 10;
   const sec = Math.round((performance.now() - game.began) / 1000);
@@ -248,7 +248,7 @@ function photograph() {
 }
 
 function updateHud() {
-  $('clean').textContent = `${Math.floor(game.pith.clean * 100)}%`;
+  $('clean').textContent = `${game.pith.percent}%`;
   $('long').textContent = `${game.longest.toFixed(1)}cm`;
   $('snaps').textContent = game.snaps;
 }
@@ -579,7 +579,7 @@ function frame(now) {
   if (events.length) game.pith.shed(fruit.matrixWorld);
   events.forEach(handle);
   if (game.phase === 'peel' || game.phase === 'pith') $('time').textContent = clock();
-  if (game.phase === 'pith' && game.pith.clean > 0.995 && !input) finish();
+  if (game.phase === 'pith' && game.pith.percent === 100 && !input) finish();
 
   game.pith.draw(fruit.matrixWorld, hover);
   drawJuice(dt);
