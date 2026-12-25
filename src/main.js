@@ -123,9 +123,20 @@ function load() {
   updateHud();
 }
 
+// 처음 온 사람에게 붙이는 이름. 한 번 정해지면 이 브라우저에서 계속 쓴다. (10자 이내)
+function guestNick() {
+  let g = localStorage.getItem('gyulak.guest');
+  if (!g) {
+    const pick = (list) => list[Math.floor(Math.random() * list.length)];
+    g = pick(['말랑한', '새콤한', '달콤한', '느긋한', '포근한', '졸린', '동그란', '수줍은']) + pick(['감귤', '한라봉', '귤락', '귤껍질', '천혜향']) + (10 + Math.floor(Math.random() * 90));
+    localStorage.setItem('gyulak.guest', g);
+  }
+  return g;
+}
+
 function home() {
   load();
-  $('nick').value = localStorage.getItem('gyulak.nick') || '';
+  $('nick').value = localStorage.getItem('gyulak.nick') || guestNick();
   $('home').hidden = false;
   paintRanks();
   resize();
@@ -354,11 +365,12 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('finish').onclick = finish;
 $('again').onclick = home;
+$('nick').onfocus = () => $('nick').select(); // 바로 새 이름을 적을 수 있게
 $('home').onsubmit = (e) => {
   e.preventDefault();
   unlock();
-  nick = $('nick').value.trim() || '익명';
-  localStorage.setItem('gyulak.nick', $('nick').value.trim());
+  nick = $('nick').value.trim() || guestNick();
+  localStorage.setItem('gyulak.nick', nick);
   $('nick').blur();
   begin();
 };
