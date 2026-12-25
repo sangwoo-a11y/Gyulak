@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>귤락</title>
+<meta name="description" content="귤락을 끊기지 않게 한 올씩 떼어내는 힐링 게임">
+<meta name="theme-color" content="#3a2219">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='18' r='12' fill='%23f58a1f'/><path d='M16 7q5-6 9-3-3 5-9 3' fill='%236d8a35'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view" aria-label="귤"></canvas>
+<header>
+  <div>
+    <h1 id="name">귤락</h1>
+    <p id="hint" role="status"></p>
+  </div>
+  <button id="mute" type="button"></button>
+</header>
+<div id="grip" aria-hidden="true"></div>
+<div id="toast" role="status"></div>
+<footer id="hud" hidden>
+  <dl>
+    <div><dt>깨끗함</dt><dd id="clean">0%</dd></div>
+    <div><dt>가장 긴 귤락</dt><dd id="long">0cm</dd></div>
+    <div><dt>끊어짐</dt><dd id="snaps">0</dd></div>
+  </dl>
+  <button id="finish" type="button" hidden>이만하면 됐다</button>
+</footer>
+<section id="result" hidden aria-labelledby="verdict">
+  <div>
+    <h2 id="verdict"></h2>
+    <p id="comment"></p>
+    <dl id="stats"></dl>
+    <button id="next" type="button">하나 더 까기</button>
+  </div>
+</section>
+<noscript>자바스크립트를 켜야 귤을 깔 수 있어요.</noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
