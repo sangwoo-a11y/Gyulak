@@ -146,7 +146,7 @@ function begin() {
   game.phase = 'peel';
   $('home').hidden = true;
   $('name').textContent = game.kind.name;
-  $('hint').textContent = '껍질을 잡고 끌어내려 벗기세요. 빈 곳을 끌면 귤이 돌아가요.';
+  $('hint').textContent = '아래로 끌면 껍질이 벗겨지고, 옆으로 끌면 귤이 돌아가요.';
   $('hud').hidden = false;
   $('live').classList.add('only-time');
   game.began = performance.now();
@@ -185,7 +185,7 @@ function listRanks(title, list, empty = '아직 기록이 없어요. 첫 기록�
 function toPith() {
   game.phase = 'pith';
   game.tilt = 0.75; // 꼭지 쪽이 보이게 기울인다
-  $('hint').textContent = '귤락 끝을 잡고 천천히 당기세요. 결을 따라 접어 넘기면 길게 떨어져요.';
+  $('hint').textContent = '귤락을 잡고 천천히 당기세요. 귤락이 없는 곳을 끌면 귤이 돌아가요.';
   $('live').classList.remove('only-time');
   $('finish').textContent = '여기까지 까기';
 }
@@ -282,20 +282,28 @@ function pickPith(x, y, radius) {
   return best;
 }
 
+// 귤락으로 치는 거리(px). 이보다 멀면 과육을 잡은 것으로 보고 귤을 돌린다. 귤락 끝은 1.7배까지 잡힌다.
+const reach = (e) => (e.pointerType === 'touch' ? 12 : 13);
+
 canvas.addEventListener('pointerdown', (e) => {
-  if (input || e.button > 0) return;
+  // 두 번째 손가락이나 오른쪽 버튼은 언제나 돌리기
+  const turn = e.button === 2 || (input && e.pointerType === 'touch');
+  if ((input && !turn) || e.button === 1) return;
+  if (input) release();
   unlock();
   setPointer(e);
   canvas.setPointerCapture(e.pointerId);
   input = { id: e.pointerId, mode: 'spin', x: e.clientX, y: e.clientY };
-  if (game.phase === 'peel') {
+  if (turn) {
+    if (game.phase === 'pith') { game.goal = null; game.idle = 0; }
+  } else if (game.phase === 'peel') {
     const hit = ray.intersectObjects(game.peel.petals.map((p) => p.mesh), false)[0];
     const petal = hit?.object.userData.petal;
-    if (petal && !petal.done) Object.assign(input, { mode: 'peel', petal, from: petal.target, sx: e.clientX, sy: e.clientY });
+    if (petal && !petal.done) Object.assign(input, { mode: 'choose', petal, from: petal.target, sx: e.clientX, sy: e.clientY });
   } else if (game.phase === 'pith') {
     game.goal = null;
     game.idle = 0;
-    const node = pickPith(e.clientX, e.clientY, e.pointerType === 'touch' ? 38 : 26);
+    const node = pickPith(e.clientX, e.clientY, reach(e));
     if (node) {
       const at = node.p.clone().applyMatrix4(fruit.matrixWorld);
       const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
@@ -312,13 +320,19 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (!input) {
     if (game.phase === 'pith' && e.pointerType !== 'touch') {
-      hover = pickPith(e.clientX, e.clientY, 26);
+      hover = pickPith(e.clientX, e.clientY, reach(e));
       canvas.classList.toggle('near', !!hover);
     }
     return;
   }
   if (e.pointerId !== input.id) return;
   setPointer(e);
+  if (input.mode === 'choose') {
+    // 껍질 위에서는 옆으로 끌면 돌리기, 위아래로 끌면 벗기기
+    const dx = Math.abs(e.clientX - input.sx), dy = Math.abs(e.clientY - input.sy);
+    if (Math.hypot(dx, dy) < 8) return;
+    input.mode = dx > dy ? 'spin' : 'peel';
+  }
   if (input.mode === 'spin') {
     const k = 0.0062;
     spin.set((e.clientX - input.x) * k, (e.clientY - input.y) * k);
@@ -409,9 +423,9 @@ $('mute').onclick = () => { unlock(); setMuted(!isMuted()); paintMute(); };
 paintMute();
 
 // sx, sy: 귤을 화면 중심에서 옮길 비율 (오른쪽, 위가 양수)
-function aim(w, h, sx, sy, scale) {
+function aim(w, h, sx, sy, scale, near = 5.2) {
   camera.aspect = w / h;
-  const dist = Math.max(6.2, 5.2 / camera.aspect) * scale;
+  const dist = Math.max(6.2, near / camera.aspect) * scale;
   camera.position.set(0, 0.85 + dist * 0.66, dist * 0.75);
   camera.lookAt(0, 0.85, 0);
   camera.setViewOffset(w, h, -sx * w, sy * h, w, h);
@@ -421,7 +435,7 @@ function aim(w, h, sx, sy, scale) {
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   const panel = game && (game.phase === 'home' || game.phase === 'done'); // 카드가 귤을 가리지 않게 비켜 둔다
-  if (!panel) aim(innerWidth, innerHeight, 0, 0, zoom);
+  if (!panel) aim(innerWidth, innerHeight, 0, 0, zoom, 3.9); // 깔 때는 세로 화면에서 귤을 크게
   else if (innerWidth <= 760) aim(innerWidth, innerHeight, 0, 0.32, 1.25);
   else aim(innerWidth, innerHeight, 0.2, 0, 1.1);
 }
