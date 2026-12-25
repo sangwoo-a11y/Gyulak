@@ -2,7 +2,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { rng, makeFlesh, bruise } from './shape.js';
 import { Peel } from './peel.js';
 import { Pith } from './pith.js';
-import { topRanks, addRank } from './rank.js';
+import { online, topRanks, addRank, topOnline, submitOnline } from './rank.js';
 import { makeStory, shareImage, saveImage, canShareImage, gameUrl } from './share.js';
 import { sfx, unlock, isMuted, setMuted } from './audio.js';
 
@@ -140,13 +140,22 @@ function begin() {
   resize();
 }
 
-function paintRanks() {
+async function paintRanks() {
   const { name } = KINDS[kindIndex];
-  $('ranktitle').textContent = `${name} 랭킹 (이 기기)`;
-  const list = topRanks(name, 3);
+  if (!online) return listRanks(`${name} 랭킹 (이 기기)`, topRanks(name, 3));
+  listRanks(`${name} 랭킹`, [], '불러오는 중이에요.');
+  let list = null;
+  try { list = await topOnline(name, 5); } catch (e) { console.warn(e); }
+  if (KINDS[kindIndex].name !== name) return; // 그사이 다른 귤을 골랐다
+  if (list) listRanks(`${name} 랭킹`, list);
+  else listRanks(`${name} 랭킹 (이 기기)`, topRanks(name, 3), '온라인 랭킹에 연결하지 못했어요.');
+}
+
+function listRanks(title, list, empty = '아직 기록이 없어요. 첫 기록을 남겨 보세요.') {
+  $('ranktitle').textContent = title;
   $('ranks').replaceChildren(...(list.length ? list : [null]).map((r, i) => {
     const li = document.createElement('li');
-    if (!r) { li.textContent = '아직 기록이 없어요. 첫 기록을 남겨 보세요.'; return li; }
+    if (!r) { li.textContent = empty; return li; }
     for (const [tag, text] of [['b', i + 1], ['span', r.nick], ['strong', `${r.score}점`]]) {
       li.append(Object.assign(document.createElement(tag), { textContent: text }));
     }
@@ -169,7 +178,9 @@ function finish() {
   release();
   game.phase = 'done';
   const clean = Math.round(game.pith.clean * 100);
-  const { longest, snaps, bursts, kind } = game;
+  const { snaps, bursts, kind } = game;
+  const longest = Math.round(game.longest * 10) / 10;
+  // server/supabase.sql의 식과 같아야 한다.
   const score = Math.max(0, Math.round(clean * 10 + longest * 20 - snaps * 5 - bursts * 40));
   const [title, text] = score >= 1150 ? ['귤락의 장인', '이 귤은 아까워서 못 먹겠어요.']
     : score >= 950 ? ['아주 말끔해요', '한입에 넣기 딱 좋은 귤이에요.']
@@ -188,6 +199,13 @@ function finish() {
   // 공유는 누른 즉시 열려야 하므로 이미지를 미리 만든다.
   story = null;
   const mine = game;
+  if (online && clean > 0) {
+    $('comment').textContent = '온라인 랭킹에 올리는 중이에요.';
+    submitOnline({ kind: kind.name, nick, clean, longest, snaps, bursts, seconds: sec }).then(
+      (r) => (r.best ? `${nick}님, 전체 ${r.place}위 기록이에요!` : `내 최고 기록은 전체 ${r.place}위예요.`),
+      (e) => { console.warn(e); return '온라인 랭킹에 올리지 못했어요. 기록은 이 기기에 남겼어요.'; },
+    ).then((msg) => { if (game === mine) $('comment').textContent = msg; });
+  }
   $('share').disabled = $('save').disabled = true;
   makeStory(photograph(), { nick, kindName: kind.name, title, score, clean, longest, snaps }).then((file) => {
     if (game !== mine) return;
@@ -505,6 +523,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+$('public').hidden = !online;
 home();
 requestAnimationFrame(frame);
 

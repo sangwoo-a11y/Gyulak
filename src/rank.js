@@ -1,5 +1,7 @@
-// 랭킹 저장소. 지금은 이 브라우저에만 저장한다.
-// 온라인 랭킹으로 바꿀 때는 이 파일의 topRanks / addRank만 교체하면 된다.
+import { RANK_URL, RANK_KEY } from './config.js';
+
+// 이 기기의 기록은 항상 남기고, 연결 정보가 있으면 온라인 랭킹도 쓴다.
+export const online = !!(RANK_URL && RANK_KEY);
 const KEY = 'gyulak.ranks';
 const KEEP = 50;
 
@@ -26,4 +28,32 @@ export function addRank(entry) {
   }
   const place = topRanks(entry.kind, KEEP).findIndex((r) => r.nick === entry.nick) + 1;
   return { isBest, place };
+}
+
+async function call(name, args) {
+  const res = await fetch(`${RANK_URL}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: { apikey: RANK_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`rank ${name}: ${res.status}`);
+  return res.json();
+}
+
+function playerId() {
+  let id = localStorage.getItem('gyulak.player');
+  if (!id) localStorage.setItem('gyulak.player', (id = crypto.randomUUID()));
+  return id;
+}
+
+export const topOnline = (kind, n) => call('top_scores', { p_kind: kind, p_limit: n });
+
+// 반환값: { score, place, best }
+export async function submitOnline(r) {
+  const [row] = await call('submit_score', {
+    p_player: playerId(), p_kind: r.kind, p_nick: r.nick, p_clean: r.clean,
+    p_longest: r.longest, p_snaps: r.snaps, p_bursts: r.bursts, p_seconds: r.seconds,
+  });
+  return row;
 }

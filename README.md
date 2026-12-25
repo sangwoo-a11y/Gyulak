@@ -18,8 +18,10 @@ python3 -m http.server 8000
 | `src/peel.js` | 껍질 조각과 말리는 변형 |
 | `src/pith.js` | 귤락 그물, 장력·떨어짐·끊어짐 물리 (`TUNE`에서 손맛 조절) |
 | `src/audio.js` | 합성 효과음 |
-| `src/rank.js` | 닉네임별 랭킹 (이 브라우저에만 저장) |
+| `src/rank.js` | 랭킹. `src/config.js`를 채우면 온라인, 비우면 이 기기에만 저장 |
 | `src/share.js` | 스토리용 이미지와 공유 |
 | `src/main.js` | 장면, 입력, 진행, 점수 |
+
+온라인 랭킹 서버는 Supabase이고, `server/supabase.sql`을 SQL Editor에서 실행해 만듭니다.
 
 `vendor/`에는 three.js(MIT)가 들어 있습니다.
