@@ -1,7 +1,9 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { form } from './kinds.js';
+import { makeEye } from './shape.js';
 
-const NU = 10; // 너비 방향 칸
-const NS = 34; // 바닥 → 꼭지 방향 칸
+const NU = 20; // 너비 방향 칸
+const NS = 48; // 바닥 → 꼭지 방향 칸
 const THICK = 0.05;
 export const PETALS = 7;
 
@@ -25,8 +27,8 @@ function poreTexture() {
 export class Peel {
   constructor(kind, random, centerY) {
     this.group = new THREE.Group();
+    this.kind = kind;
     this.squash = kind.squash;
-    this.neck = kind.neck || 0; // 한라봉처럼 솟은 꼭지
     this.centerY = centerY;
     this.floor = -centerY + 0.015;
     // 껍질은 꼭대기에서 바닥으로 벌어지며 꽃 모양으로 남는다.
@@ -43,6 +45,18 @@ export class Peel {
       return (i / PETALS) * Math.PI * 2 + fade * w * (Math.sin(s * 9 + a) + 0.5 * Math.sin(s * 23 + b));
     };
     this.petals = Array.from({ length: PETALS }, (_, i) => this.makePetal(i, mats));
+    // 껍질에 붙은 눈은 껍질을 따라 움직인다.
+    this.eyePetals = [];
+    for (const [theta, phi] of kind.eyes || []) {
+      const t = (theta + Math.PI * 2) % (Math.PI * 2), s = 1 - phi / Math.PI;
+      const index = this.petals.findIndex((_, i) => t >= this.cut(i, s) && t < this.cut(i + 1, s));
+      const petal = this.petals[Math.max(0, index)];
+      const u = (t - this.cut(petal.index, s)) / (this.cut(petal.index + 1, s) - this.cut(petal.index, s));
+      const eye = makeEye();
+      petal.mesh.add(eye);
+      this.eyePetals.push(petal);
+      petal.eyes.push([eye, Math.round(s * NS) * (NU + 1) + Math.round(u * NU)]);
+    }
     this.petals.forEach((p) => this.shape(p));
 
     this.stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.085, 0.05, 6), new THREE.MeshStandardMaterial({ color: '#6d7d35', roughness: 0.9 }));
@@ -85,38 +99,44 @@ export class Peel {
     const mesh = new THREE.Mesh(geo, mats.map((m) => { const c = m.clone(); c.side = THREE.DoubleSide; return c; }));
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
-    const petal = { index, mesh, geo, rim, grid, p: 0, target: 0, done: false };
+    const petal = { index, mesh, geo, rim, grid, p: 0, target: 0, done: false, eyes: [] };
     mesh.userData.petal = petal;
     this.group.add(mesh);
     return petal;
   }
 
-  bump(phi) { return 1 + this.neck * Math.exp(-((phi / 0.36) ** 2)); }
+  mid(index) { return ((index + 0.5) / PETALS) * Math.PI * 2; }
+
+  // 껍질 반지름. neck은 한라봉처럼 솟은 꼭지
+  radius(theta, phi) { return form(this.kind, theta, phi) * (1 + (this.kind.neck || 0) * Math.exp(-((phi / 0.36) ** 2))); }
 
   // 다 벗겨진 껍질이 깔린 식탁의 높이 (월드 좌표)
   heightAt(x, z) {
-    const flat = (this.flat ??= this.profile(1));
     const t = Math.atan2(z, x) + this.group.parent.rotation.y;
     const slot = (Math.PI * 2) / PETALS;
     const index = Math.floor((((t / slot) % PETALS) + PETALS) % PETALS);
+    this.flat ??= Array.from({ length: PETALS }, (_, i) => this.profile(1, i));
+    const flat = this.flat[index];
     const dt = t - (Math.floor(t / slot) + 0.5) * slot;
     const r = Math.hypot(x, z) * Math.cos(dt), side = Math.abs(Math.hypot(x, z) * Math.sin(dt));
     const j = flat.findIndex((q) => q.x >= r);
     if (j < 0) return 0;
     const s = j / NS;
-    const rho = Math.sin(Math.PI * (1 - s)) * this.bump(Math.PI * (1 - s));
+    const phi = Math.PI * (1 - s);
+    const rho = Math.sin(phi) * this.radius(this.mid(index), phi);
     const half = (this.cut(index + 1, s) - this.cut(index, s)) / 2;
     if (side > rho * Math.sin(half)) return 0;
     return this.centerY + flat[j].y + 0.45 * (rho - Math.sqrt(Math.max(0, rho * rho - side * side)));
   }
 
   // 단면 곡선: 붙어 있는 부분은 구를 따라가고, 떨어진 부분은 바깥으로 말린다.
-  profile(p) {
+  profile(p, index) {
+    const mid = this.mid(index);
     const front = (1 - p) * NS;
     const pts = [];
     const surf = (s) => {
       const phi = Math.PI * (1 - s / NS);
-      const k = this.bump(phi);
+      const k = this.radius(mid, phi);
       return [Math.sin(phi) * k, Math.cos(phi) * this.squash * k];
     };
     let [x, y] = surf(front);
@@ -144,27 +164,34 @@ export class Peel {
   shape(petal) {
     const { index, geo, rim, grid, p } = petal;
     const pos = geo.attributes.position;
-    const pts = this.profile(p);
+    const pts = this.profile(p, index);
     for (let j = 0; j <= NS; j++) {
       const q = pts[j];
       const s = j / NS;
       const t0 = this.cut(index, s);
       const t1 = this.cut(index + 1, s);
-      const mid = ((index + 0.5) / PETALS) * Math.PI * 2;
-      const rho = Math.sin(Math.PI * (1 - s)) * this.bump(Math.PI * (1 - s));
+      const mid = this.mid(index);
+      const phi = Math.PI * (1 - s);
+      const rho = Math.sin(phi) * this.radius(mid, phi);
       const nx = Math.sin(q.a), ny = -Math.cos(q.a); // 바깥 법선
       for (let i = 0; i <= NU; i++) {
         const dt = t0 + ((t1 - t0) * i) / NU - mid;
         const sag = rho * (1 - Math.cos(dt));
         const side = rho * Math.sin(dt);
         const free = q.free;
-        const curl = sag * (1 - 0.55 * free);
-        const radial = q.x - curl * (1 - free) - nx * curl * free;
-        const h = Math.max(this.floor + THICK, q.y - ny * curl * free);
+        const curl = sag * 0.45;
+        const radial = q.x - nx * curl;
+        const h = Math.max(this.floor + THICK, q.y - ny * curl);
+        // 붙어 있는 곳은 귤 모양 그대로, 떨어진 곳은 펴진 모양으로
+        const skin = free < 1 ? this.radius(mid + dt, phi) : 0;
         const put = (k, off) => {
           const r = radial - nx * off;
           const w = side * (1 - off * 0.8);
-          pos.setXYZ(k, r * Math.cos(mid) - w * Math.sin(mid), Math.max(this.floor, h - ny * off), r * Math.sin(mid) + w * Math.cos(mid));
+          const R = skin * (1 - off), on = 1 - free;
+          pos.setXYZ(k,
+            on * R * Math.sin(phi) * Math.cos(mid + dt) + free * (r * Math.cos(mid) - w * Math.sin(mid)),
+            Math.max(this.floor, on * R * Math.cos(phi) * this.squash + free * (h - ny * off)),
+            on * R * Math.sin(phi) * Math.sin(mid + dt) + free * (r * Math.sin(mid) + w * Math.cos(mid)));
         };
         const k = j * (NU + 1) + i;
         put(k, 0);
@@ -177,15 +204,15 @@ export class Peel {
       pos.setXYZ(b + 1, pos.getX(r + grid), pos.getY(r + grid), pos.getZ(r + grid));
     });
     pos.needsUpdate = true;
+    for (const [eye, k] of petal.eyes) eye.position.fromBufferAttribute(pos, k);
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     if (index === 0 && this.stem) this.placeStem();
   }
 
   placeStem() {
-    const pts = this.profile(this.petals[0].p);
-    const q = pts[NS];
-    const mid = (0.5 / PETALS) * Math.PI * 2;
+    const q = this.profile(this.petals[0].p, 0)[NS];
+    const mid = this.mid(0);
     const nx = Math.sin(q.a), ny = -Math.cos(q.a);
     this.stem.position.set((q.x + nx * 0.02) * Math.cos(mid), q.y + ny * 0.02, (q.x + nx * 0.02) * Math.sin(mid));
     this.stem.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx * Math.cos(mid), ny, nx * Math.sin(mid)).normalize());

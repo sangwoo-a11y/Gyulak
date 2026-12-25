@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { SEGMENTS, fleshPoint, pushOutside } from './shape.js';
+import { SEGMENTS, fleshPoint, fleshNormal, pushOutside } from './shape.js';
 
 // 손맛 조절값. 길이 단위는 귤 반지름(=1)이다.
 export const TUNE = {
@@ -20,9 +20,9 @@ const tmp = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 export class Pith {
-  constructor(kind, random, table = { center: new THREE.Vector3(), heightAt: () => 0 }) {
-    this.table = table; // 귤의 중심과 식탁(껍질 포함) 높이
-    this.squash = kind.squash;
+  constructor(kind, random, table = { heightAt: () => 0, collide: () => false }) {
+    this.table = table; // 식탁(껍질 포함) 높이와, 놓인 알맹이와의 충돌
+    this.kind = kind;
     this.strength = kind.strength;
     this.nodes = [];
     this.edges = [];
@@ -47,8 +47,8 @@ export class Pith {
   }
 
   addNode(theta, phi) {
-    const p = fleshPoint(theta, phi, this.squash, LIFT);
-    const node = { p, q: p.clone(), theta, phi, attached: true, glue: 1, edges: [], gone: false, world: false, group: null, landed: false };
+    const p = fleshPoint(theta, phi, this.kind, LIFT);
+    const node = { p, q: p.clone(), theta, phi, n: fleshNormal(theta, phi, this.kind), attached: true, glue: 1, edges: [], gone: false, world: false, group: null, landed: false };
     this.nodes.push(node);
     return node;
   }
@@ -68,8 +68,11 @@ export class Pith {
       const wob = random() * 6, amp = 0.025 + random() * 0.04;
       const line = [];
       const end = Math.PI - 0.25 - random() * 0.5;
-      for (let phi = 0.13 + random() * 0.1; phi < end; phi += TUNE.spacing / 0.9) {
-        const node = this.addNode(base + (amp * Math.sin(phi * 5 + wob)) / Math.max(0.35, Math.sin(phi)), phi);
+      // 골을 따라 내려가며 마디 간격이 고르게 되도록 놓는다.
+      for (let phi = 0.13 + random() * 0.1; phi < end; phi += 0.008) {
+        const theta = base + (amp * Math.sin(phi * 5 + wob)) / Math.max(0.35, Math.sin(phi));
+        if (line.length && fleshPoint(theta, phi, this.kind, LIFT, tmp).distanceTo(line[line.length - 1].p) < TUNE.spacing) continue;
+        const node = this.addNode(theta, phi);
         if (line.length) this.link(line[line.length - 1], node, MAIN_W * (1 - 0.5 * (phi / Math.PI)) * (0.85 + random() * 0.3));
         line.push(node);
       }
@@ -84,8 +87,12 @@ export class Pith {
       let { theta, phi } = from;
       for (let i = 0; i < steps; i++) {
         ang += (random() - 0.5) * 0.7;
-        phi += (Math.cos(ang) * TUNE.spacing) / 0.9;
-        theta += (Math.sin(ang) * TUNE.spacing) / (0.9 * Math.max(0.3, Math.sin(phi)));
+        const dp = (Math.cos(ang) * TUNE.spacing) / 0.9;
+        const dt = (Math.sin(ang) * TUNE.spacing) / (0.9 * Math.max(0.3, Math.sin(phi)));
+        // 모양에 따라 실제 거리가 달라지므로 한 번 맞춘다.
+        const k = THREE.MathUtils.clamp(TUNE.spacing / fleshPoint(theta + dt, phi + dp, this.kind, LIFT, tmp).distanceTo(node.p), 0.4, 1.6);
+        phi += dp * k;
+        theta += dt * k;
         if (phi < 0.2 || phi > Math.PI - 0.25) break;
         const next = this.addNode(theta, phi);
         // 다른 귤락과 겹치면 거기서 끝낸다.
@@ -250,10 +257,8 @@ export class Pith {
     for (const n of active) {
       if (n.world) {
         // 알맹이 위에 얹히지 않고 옆으로 미끄러져 내려온다.
-        const off = tmp.subVectors(n.p, this.table.center);
-        const d = off.length();
-        if (d < 0.97) {
-          n.p.addScaledVector(off, 0.97 / Math.max(d, 1e-3) - 1).addScaledVector(n.group.slide, 0.01 * (1 + n.group.age * 2));
+        if (this.table.collide(n.p)) {
+          n.p.addScaledVector(n.group.slide, 0.01 * (1 + n.group.age * 2));
           n.landed = false;
           continue;
         }
@@ -268,7 +273,7 @@ export class Pith {
           n.q.x += (n.p.x - n.q.x) * 0.5;
           n.q.z += (n.p.z - n.q.z) * 0.5;
         }
-      } else pushOutside(n.p, this.squash, LIFT);
+      } else pushOutside(n.p, this.kind, LIFT);
     }
     // 모든 마디가 바닥에 닿거나 껍질에 걸쳐 멎은 뒤에만 멈춘다. 떨어지는 중에는 멈추지 않는다.
     for (const f of this.fallen) if (f.still < 0.5) {

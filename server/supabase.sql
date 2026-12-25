@@ -36,13 +36,13 @@ declare
 begin
   -- 게임에서 나올 수 없는 기록은 받지 않는다.
   if p_player is null
-     or p_kind is null or p_kind not in ('노지 감귤', '타이벡 감귤', '한라봉')
+     or p_kind is null or char_length(p_kind) not between 1 and 20
      or p_clean is null or p_clean not between 1 and 100
-     or p_longest is null or p_longest not between 0 and 30
+     or p_longest is null or p_longest not between 0 and 40
      or p_snaps is null or p_snaps not between 0 and 1000
      or p_bursts is null or p_bursts not between 0 and p_snaps
      or p_seconds is null or p_seconds < p_clean * 0.12
-     or p_longs is null or p_longs not between 0 and 25
+     or p_longs is null or p_longs not between 0 and 40
      or (p_longs > 0 and p_longest < 5)
   then
     raise exception 'invalid score' using errcode = '22023';
@@ -81,7 +81,7 @@ language sql stable security definer set search_path = '' as $$
   select s.nick, s.score from public.gyulak_scores s
   where s.kind = p_kind
   order by s.score desc, s.updated_at
-  limit least(greatest(coalesce(p_limit, 10), 1), 50)
+  limit least(greatest(coalesce(p_limit, 10), 1), 100)
 $$;
 
 revoke all on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int, int) from public;

@@ -20,6 +20,7 @@ python3 tools/stamp.py
 
 | 파일 | 역할 |
 |---|---|
+| `src/kinds.js` | 귤 종류와 모양, 난이도 |
 | `src/shape.js` | 알맹이 모양, 난수 |
 | `src/peel.js` | 껍질 조각과 말리는 변형 |
 | `src/pith.js` | 귤락 그물, 장력·떨어짐·끊어짐 물리 (`TUNE`에서 손맛 조절) |

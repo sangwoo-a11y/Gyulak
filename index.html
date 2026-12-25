@@ -7,8 +7,8 @@
 <meta name="description" content="귤락을 끊기지 않게 한 올씩 떼어내는 힐링 게임">
 <meta name="theme-color" content="#3a2219">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='18' r='12' fill='%23f58a1f'/><path d='M16 7q5-6 9-3-3 5-9 3' fill='%236d8a35'/></svg>">
-<link rel="stylesheet" href="style.css?v=b78d29a3">
-<script type="importmap">{"imports": {"./src/audio.js": "./src/audio.js?v=01351150", "./src/config.js": "./src/config.js?v=c811bede", "./src/main.js": "./src/main.js?v=3e73afd5", "./src/peel.js": "./src/peel.js?v=466c3ba2", "./src/pith.js": "./src/pith.js?v=c6803e7c", "./src/rank.js": "./src/rank.js?v=8ddc5f07", "./src/score.js": "./src/score.js?v=2156e32f", "./src/shape.js": "./src/shape.js?v=8c27eae9", "./src/share.js": "./src/share.js?v=2742fbc3", "./vendor/three.module.min.js": "./vendor/three.module.min.js?v=2f3e4881"}}</script>
+<link rel="stylesheet" href="style.css?v=53d2a08c">
+<script type="importmap">{"imports": {"./src/audio.js": "./src/audio.js?v=01351150", "./src/config.js": "./src/config.js?v=c811bede", "./src/kinds.js": "./src/kinds.js?v=5ed76dd5", "./src/main.js": "./src/main.js?v=da0c93cf", "./src/peel.js": "./src/peel.js?v=0442ebf3", "./src/pith.js": "./src/pith.js?v=a3589cab", "./src/rank.js": "./src/rank.js?v=8ddc5f07", "./src/score.js": "./src/score.js?v=2156e32f", "./src/shape.js": "./src/shape.js?v=ab7bc67c", "./src/share.js": "./src/share.js?v=2742fbc3", "./vendor/three.module.min.js": "./vendor/three.module.min.js?v=2f3e4881"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="귤"></canvas>
@@ -39,11 +39,17 @@
     <div id="kinds"></div>
   </fieldset>
   <section aria-labelledby="ranktitle">
-    <h3 id="ranktitle"></h3>
+    <div class="head"><h3 id="ranktitle"></h3><button id="more" type="button">더 보기</button></div>
     <ol id="ranks"></ol>
   </section>
   <button class="main" type="submit">까기 시작</button>
 </form>
+<dialog id="rankbox" class="card" aria-labelledby="ranklabel">
+  <div class="head"><h2 id="ranklabel">랭킹</h2><button id="rankclose" type="button">닫기</button></div>
+  <select id="rankkind" aria-label="귤 종류"></select>
+  <p id="ranknote" hidden></p>
+  <ol id="allranks" tabindex="0"></ol>
+</dialog>
 <section id="result" class="card" hidden aria-labelledby="verdict">
   <h2 id="verdict"></h2>
   <p id="comment"></p>
@@ -54,6 +60,6 @@
   </div>
 </section>
 <noscript>자바스크립트를 켜야 귤을 깔 수 있어요.</noscript>
-<script type="module" src="./src/main.js?v=3e73afd5"></script>
+<script type="module" src="./src/main.js?v=da0c93cf"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { rng, makeFlesh, bruise } from './shape.js';
+import { KINDS } from './kinds.js';
+import { rng, makeFlesh, bruise, pushOutside } from './shape.js';
 import { Peel } from './peel.js';
 import { Pith } from './pith.js';
 import { scoreOf, LONG_CM, LONG_BONUS } from './score.js';
@@ -7,11 +8,6 @@ import { online, topRanks, addRank, topOnline, submitOnline } from './rank.js';
 import { makeStory, shareImage } from './share.js';
 import { sfx, unlock, isMuted, setMuted } from './audio.js';
 
-const KINDS = [
-  { name: '노지 감귤', level: '쉬움', squash: 0.82, skin: '#f0801a', flesh: '#f47a10', pale: '#ffc070', strength: 1.1, density: 4 },
-  { name: '타이벡 감귤', level: '보통', squash: 0.78, skin: '#ee6a12', flesh: '#f0640c', pale: '#ffae5e', strength: 0.92, density: 5 },
-  { name: '한라봉', level: '어려움', squash: 0.95, neck: 0.2, skin: '#f39a26', flesh: '#f78f1c', pale: '#ffd083', strength: 0.8, density: 6 },
-];
 const CENTER_Y = 0.98;
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -109,7 +105,16 @@ function load() {
   hover = null;
   input = null;
   const peel = new Peel(kind, random, CENTER_Y);
-  const table = { center: fruit.position, heightAt: (x, z) => peel.heightAt(x, z) };
+  const table = {
+    heightAt: (x, z) => peel.heightAt(x, z),
+    collide(p) {
+      if (p.distanceToSquared(fruit.position) > 1.7) return false;
+      fruit.worldToLocal(p);
+      const hit = pushOutside(p, kind, 0.02);
+      fruit.localToWorld(p);
+      return hit;
+    },
+  };
   game = {
     kind, phase: 'home', flesh: makeFlesh(kind), peel, pith: new Pith(kind, random, table),
     longest: 0, longs: 0, snaps: 0, bursts: 0, began: 0, yaw: 0, pitch: 0, level: false, tornSound: 0, idle: 0, goal: null,
@@ -121,6 +126,7 @@ function load() {
   $('name').textContent = '';
   $('hint').textContent = '';
   $('hud').hidden = $('home').hidden = $('result').hidden = true;
+  showEyes();
   updateHud();
 }
 
@@ -160,28 +166,50 @@ const clock = () => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-async function paintRanks() {
-  const { name } = KINDS[kindIndex];
-  if (!online) return listRanks(`${name} 랭킹 (이 기기)`, topRanks(name, 3));
-  listRanks(`${name} 랭킹`, [], '불러오는 중이에요.');
-  let list = null;
-  try { list = await topOnline(name, 5); } catch (e) { console.warn(e); }
-  if (KINDS[kindIndex].name !== name) return; // 그사이 다른 귤을 골랐다
-  if (list) listRanks(`${name} 랭킹`, list);
-  else listRanks(`${name} 랭킹 (이 기기)`, topRanks(name, 3), '온라인 랭킹에 연결하지 못했어요.');
+// 온라인이면 전체 랭킹, 안 되면 이 기기 기록. 반환값: { list, note }
+async function fetchRanks(name, n) {
+  if (!online) return { list: topRanks(name, n), here: true };
+  try { return { list: await topOnline(name, n) }; } catch (e) {
+    console.warn(e);
+    return { list: topRanks(name, n), here: true, empty: '온라인 랭킹에 연결하지 못했어요.' };
+  }
 }
 
-function listRanks(title, list, empty = '아직 기록이 없어요. 첫 기록을 남겨 보세요.') {
-  $('ranktitle').textContent = title;
-  $('ranks').replaceChildren(...(list.length ? list : [null]).map((r, i) => {
+async function paintRanks() {
+  const { name } = KINDS[kindIndex];
+  $('ranktitle').textContent = `${name} 랭킹`;
+  fillRanks($('ranks'), [], '불러오는 중이에요.');
+  const { list, here, empty } = await fetchRanks(name, 3);
+  if (KINDS[kindIndex].name !== name) return; // 그사이 다른 귤을 골랐다
+  if (here) $('ranktitle').textContent += ' (이 기기)';
+  fillRanks($('ranks'), list, empty);
+}
+
+async function paintAllRanks() {
+  const name = $('rankkind').value;
+  fillRanks($('allranks'), [], '불러오는 중이에요.');
+  const { list, here, empty } = await fetchRanks(name, 100);
+  if ($('rankkind').value !== name) return;
+  $('ranknote').textContent = here ? '이 기기에 남은 기록이에요.' : `상위 ${list.length}명`;
+  $('ranknote').hidden = !list.length;
+  fillRanks($('allranks'), list, empty);
+}
+
+function fillRanks(ol, list, empty = '아직 기록이 없어요. 첫 기록을 남겨 보세요.') {
+  const me = $('nick').value.trim();
+  ol.replaceChildren(...(list.length ? list : [null]).map((r, i) => {
     const li = document.createElement('li');
     if (!r) { li.textContent = empty; return li; }
+    li.classList.toggle('me', r.nick === me);
     for (const [tag, text] of [['b', i + 1], ['span', r.nick], ['strong', `${r.score}점`]]) {
       li.append(Object.assign(document.createElement(tag), { textContent: text }));
     }
     return li;
   }));
 }
+
+// 알맹이의 눈은 그 자리 껍질이 벗겨진 뒤에만 보인다. (미리 두면 껍질을 뚫고 비친다)
+function showEyes() { game.flesh.children.forEach((eye, i) => (eye.visible = game.peel.eyePetals[i].p > 0.2)); }
 
 function toPith() {
   game.phase = 'pith';
@@ -272,7 +300,7 @@ function pickPith(x, y, radius) {
   for (const n of game.pith.nodes) {
     if (n.gone || !n.edges.some((e) => e.alive)) continue;
     _v.copy(n.p).applyMatrix4(fruit.matrixWorld);
-    _n.copy(n.p).applyQuaternion(fruit.quaternion).normalize();
+    _n.copy(n.attached ? n.n : n.p).applyQuaternion(fruit.quaternion).normalize();
     if (_n.dot(_v.clone().sub(camera.position).normalize()) > -0.12) continue; // 뒷면
     _v.project(camera);
     let d = Math.hypot(((_v.x + 1) / 2) * innerWidth - x, ((1 - _v.y) / 2) * innerHeight - y);
@@ -400,6 +428,15 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('finish').onclick = finish;
 $('again').onclick = home;
+KINDS.forEach((k) => $('rankkind').append(new Option(k.name)));
+$('more').onclick = () => {
+  $('rankkind').value = KINDS[kindIndex].name;
+  $('rankbox').showModal();
+  paintAllRanks();
+};
+$('rankkind').onchange = paintAllRanks;
+$('rankclose').onclick = () => $('rankbox').close();
+$('rankbox').onclick = (e) => { if (e.target === $('rankbox')) $('rankbox').close(); }; // 바깥을 누르면 닫는다
 $('nick').onfocus = () => $('nick').select(); // 바로 새 이름을 적을 수 있게
 $('home').onsubmit = (e) => {
   e.preventDefault();
@@ -410,21 +447,29 @@ $('home').onsubmit = (e) => {
   begin();
 };
 // 시작 화면에서 고르는 귤 그림
+const dots = (...list) => list.map(([x, y, q]) => `M${x - q} ${y}a${q} ${q} 0 1 1 ${2 * q} 0a${q} ${q} 0 1 1 ${-2 * q} 0z`).join('');
+const ART = { // [몸통, 잎이 달리는 높이]
+  '하트 귤': ['M50 36C44 17 11 18 11 47c0 21 27 34 39 47 12-13 39-26 39-47C89 18 56 17 50 36z', 36],
+'눈사람 귤': [dots([50, 34, 18], [50, 67, 26]), 17],
+  '티라노 귤': [dots([44, 60, 20], [58, 46, 14], [70, 32, 14], [83, 35, 10], [27, 65, 13], [15, 62, 8], [7, 57, 5], [38, 80, 10], [54, 80, 10], [45, 87, 6], [61, 87, 6], [67, 58, 4]), 24],
+};
+const EYES = { '눈사람 귤': [[44, 33], [56, 33]], '티라노 귤': [[72, 29]] };
 function drawing(k) {
-  const ry = 38 * k.squash, top = 56 - ry;
-  const body = k.neck
-    ? `M50 ${top - 7}c9 0 10 8 17 12 13 6 23 17 23 ${ry - 4}a40 ${ry} 0 0 1-80 0c0-${ry - 21} 10-${ry - 10} 23-${ry - 4} 7-4 8-12 17-12z`
-    : `M50 ${top + 2}c26-6 40 14 40 ${ry - 2}a40 ${ry} 0 0 1-80 0c0-${ry - 16} 14-${ry + 4} 40-${ry - 2}z`;
-  const y = k.neck ? top - 7 : top + 2;
-  const pores = [[30, 62], [42, 76], [58, 66], [70, 78], [74, 58], [52, 50], [36, 48], [24, 74], [62, 86]];
-  return `<svg viewBox="0 0 100 100" aria-hidden="true"><path class="body" d="${body}"/><ellipse cx="34" cy="${top + 21}" rx="11" ry="6" transform="rotate(-32 34 ${top + 21})" fill="#fff" opacity=".45"/>`
-    + pores.map(([x, py]) => `<circle cx="${x}" cy="${py}" r="1.3" fill="#8a3c00" opacity=".35"/>`).join('')
+  const ry = 38 * k.squash, t = 56 - ry;
+  const [body, y] = ART[k.name] || (k.neck
+    ? [`M50 ${t - 7}c9 0 10 8 17 12 13 6 23 17 23 ${ry - 4}a40 ${ry} 0 0 1-80 0c0-${ry - 21} 10-${ry - 10} 23-${ry - 4} 7-4 8-12 17-12z`, t - 7]
+    : [`M50 ${t + 2}c26-6 40 14 40 ${ry - 2}a40 ${ry} 0 0 1-80 0c0-${ry - 16} 14-${ry + 4} 40-${ry - 2}z`, t + 2]);
+  const pores = [[42, 72], [58, 66], [50, 54], [37, 60], [62, 77], [51, 80]];
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><path class="body" stroke-linejoin="round" d="${body}"/>`
+    + `<ellipse cx="36" cy="${ART[k.name] ? 45 : t + 21}" rx="9" ry="5" transform="rotate(-32 36 ${ART[k.name] ? 45 : t + 21})" fill="#fff" opacity=".45"/>`
+    + (EYES[k.name] || []).map(([x, ey]) => `<circle cx="${x}" cy="${ey}" r="3" fill="#1c0f08"/>`).join('')
+    + pores.map(([x, py]) => `<circle cx="${x}" cy="${py}" r="1.4" fill="#8a3c00" opacity=".35"/>`).join('')
     + `<path d="M50 ${y + 1}q-1-6 1-9" stroke="#5d6d2c" stroke-width="4" stroke-linecap="round" fill="none"/><path d="M52 ${y - 4}q12-13 27-6-10 13-27 6z" fill="#6f9138"/></svg>`;
 }
 KINDS.forEach((k, i) => {
   const label = document.createElement('label');
   label.style.cssText = `--skin:${k.skin}`;
-  label.innerHTML = `<input type="radio" name="kind" value="${i}" ${i === kindIndex ? 'checked' : ''}>${drawing(k)}${k.name}<small>${k.level}</small>`;
+  label.innerHTML = `<input type="radio" name="kind" value="${i}" ${i === kindIndex ? 'checked' : ''}>${drawing(k)}${k.name.replace(/ (감귤|귤)$/, '')}<small>${k.level}</small>`;
   label.firstChild.onchange = () => {
     kindIndex = i;
     localStorage.setItem('gyulak.kind', String(i));
@@ -446,7 +491,7 @@ paintMute();
 // sx, sy: 귤을 화면 중심에서 옮길 비율 (오른쪽, 위가 양수)
 function aim(w, h, sx, sy, scale, near = 5.2) {
   camera.aspect = w / h;
-  const dist = Math.max(6.2, near / camera.aspect) * scale;
+  const dist = Math.max(6.2, near / camera.aspect) * scale * (game?.kind.view || 1); // view: 옆으로 긴 귤은 조금 멀리서
   camera.position.set(0, 0.85 + dist * 0.5, dist * 0.866); // 30도 위에서 내려다본다
   camera.lookAt(0, 0.85, 0);
   camera.setViewOffset(w, h, -sx * w, sy * h, w, h);
@@ -554,6 +599,7 @@ function frame(now) {
     game.tornSound += torn;
     if (game.tornSound > 0.035) { game.tornSound = 0; sfx.tear(); }
     if (torn) game.pith.mesh.visible = true;
+    showEyes();
     if (game.peel.finished) { release(); toPith(); }
   }
   if (!input) {
