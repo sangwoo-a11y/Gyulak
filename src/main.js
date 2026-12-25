@@ -2,12 +2,14 @@ import * as THREE from '../vendor/three.module.min.js';
 import { rng, makeFlesh, bruise } from './shape.js';
 import { Peel } from './peel.js';
 import { Pith } from './pith.js';
+import { topRanks, addRank } from './rank.js';
+import { makeStory, shareImage, saveImage, canShareImage, gameUrl } from './share.js';
 import { sfx, unlock, isMuted, setMuted } from './audio.js';
 
 const KINDS = [
-  { name: '노지 감귤', squash: 0.82, skin: '#f0801a', flesh: '#f47a10', pale: '#ffc070', strength: 1.1, density: 4 },
-  { name: '타이벡 감귤', squash: 0.78, skin: '#ee6a12', flesh: '#f0640c', pale: '#ffae5e', strength: 0.92, density: 5 },
-  { name: '한라봉', squash: 0.95, skin: '#f39a26', flesh: '#f78f1c', pale: '#ffd083', strength: 0.8, density: 6 },
+  { name: '노지 감귤', level: '쉬움', squash: 0.82, skin: '#f0801a', flesh: '#f47a10', pale: '#ffc070', strength: 1.1, density: 4 },
+  { name: '타이벡 감귤', level: '보통', squash: 0.78, skin: '#ee6a12', flesh: '#f0640c', pale: '#ffae5e', strength: 0.92, density: 5 },
+  { name: '한라봉', level: '어려움', squash: 0.95, skin: '#f39a26', flesh: '#f78f1c', pale: '#ffd083', strength: 0.8, density: 6 },
 ];
 const CENTER_Y = 0.98;
 const $ = (id) => document.getElementById(id);
@@ -22,7 +24,7 @@ renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#2a1710');
-scene.fog = new THREE.Fog('#2a1710', 9, 20);
+scene.fog = new THREE.Fog('#2a1710', 15, 32);
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
 scene.add(new THREE.HemisphereLight('#ffe6c4', '#7a3e1c', 1.3));
 const lamp = new THREE.DirectionalLight('#ffe2b8', 3);
@@ -82,7 +84,9 @@ const shell = new THREE.Group(); // 껍질은 세로축으로만 돈다
 shell.position.y = CENTER_Y;
 scene.add(shell);
 
-let round = 0;
+let kindIndex = Math.min(KINDS.length - 1, Math.max(0, Number(localStorage.getItem('gyulak.kind')) || 0));
+let nick = '';
+let story = null; // 공유 이미지 파일
 let game = null;
 let input = null; // { id, mode: 'spin' | 'peel' | 'pith', ... }
 let hover = null;
@@ -90,30 +94,64 @@ const spin = new THREE.Vector2();
 const ray = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
-function start() {
+// 고른 귤을 식탁에 올린다. phase는 home → peel → pith → done 순서다.
+function load() {
   if (game) {
     shell.remove(game.peel.group); fruit.remove(game.flesh); scene.remove(game.pith.mesh);
     game.peel.dispose(); game.pith.dispose(); game.flesh.geometry.dispose(); game.flesh.material.dispose();
   }
-  const kind = KINDS[round % KINDS.length];
-  const random = rng(20261225 + round * 977);
+  const kind = KINDS[kindIndex];
+  const random = rng(Math.floor(Math.random() * 2 ** 32));
   fruit.quaternion.identity();
   shell.rotation.y = 0;
   spin.set(0, 0);
   hover = null;
   input = null;
   game = {
-    kind, phase: 'peel', flesh: makeFlesh(kind), peel: new Peel(kind, random, CENTER_Y), pith: new Pith(kind, random),
-    longest: 0, snaps: 0, bursts: 0, began: 0, tilt: 0, tornSound: 0,
+    kind, phase: 'home', flesh: makeFlesh(kind), peel: new Peel(kind, random, CENTER_Y), pith: new Pith(kind, random),
+    longest: 0, snaps: 0, bursts: 0, began: 0, tilt: 0, tornSound: 0, idle: 0, goal: null,
   };
   fruit.add(game.flesh);
   shell.add(game.peel.group);
   scene.add(game.pith.mesh);
   game.pith.mesh.visible = false;
-  $('name').textContent = kind.name;
-  $('hint').textContent = '껍질을 잡고 끌어내려 벗기세요. 빈 곳을 끌면 귤이 돌아가요.';
-  $('hud').hidden = $('finish').hidden = $('result').hidden = true;
+  $('name').textContent = '';
+  $('hint').textContent = '';
+  $('hud').hidden = $('home').hidden = $('result').hidden = true;
   updateHud();
+}
+
+function home() {
+  load();
+  $('nick').value = localStorage.getItem('gyulak.nick') || '';
+  $('home').hidden = false;
+  paintRanks();
+  resize();
+}
+
+function begin() {
+  game.phase = 'peel';
+  $('home').hidden = true;
+  $('name').textContent = game.kind.name;
+  $('hint').textContent = '껍질을 잡고 끌어내려 벗기세요. 빈 곳을 끌면 귤이 돌아가요.';
+  $('hud').hidden = false;
+  $('live').hidden = true;
+  $('finish').textContent = '나가기';
+  resize();
+}
+
+function paintRanks() {
+  const { name } = KINDS[kindIndex];
+  $('ranktitle').textContent = `${name} 랭킹 (이 기기)`;
+  const list = topRanks(name, 3);
+  $('ranks').replaceChildren(...(list.length ? list : [null]).map((r, i) => {
+    const li = document.createElement('li');
+    if (!r) { li.textContent = '아직 기록이 없어요. 첫 기록을 남겨 보세요.'; return li; }
+    for (const [tag, text] of [['b', i + 1], ['span', r.nick], ['strong', `${r.score}점`]]) {
+      li.append(Object.assign(document.createElement(tag), { textContent: text }));
+    }
+    return li;
+  }));
 }
 
 function toPith() {
@@ -121,40 +159,65 @@ function toPith() {
   game.began = performance.now();
   game.tilt = 0.75; // 꼭지 쪽이 보이게 기울인다
   $('hint').textContent = '귤락 끝을 잡고 천천히 당기세요. 결을 따라 접어 넘기면 길게 떨어져요.';
-  $('hud').hidden = false;
+  $('live').hidden = false;
+  $('finish').textContent = '여기까지 까기';
 }
 
 function finish() {
+  if (game.phase === 'peel') { release(); home(); return; }
   if (game.phase !== 'pith') return;
   release();
   game.phase = 'done';
   const clean = Math.round(game.pith.clean * 100);
-  const cm = game.longest;
-  const score = clean - game.bursts * 6 - game.snaps * 0.7 + Math.min(cm, 12);
-  const [title, text] = score > 98 ? ['귤락의 장인', '이 귤은 아까워서 못 먹겠어요.']
-    : score > 85 ? ['아주 말끔해요', '한입에 넣기 딱 좋은 귤이에요.']
-    : score > 68 ? ['제법인데요', '조금 남은 귤락은 몸에 좋대요.']
+  const { longest, snaps, bursts, kind } = game;
+  const score = Math.max(0, Math.round(clean * 10 + longest * 20 - snaps * 5 - bursts * 40));
+  const [title, text] = score >= 1150 ? ['귤락의 장인', '이 귤은 아까워서 못 먹겠어요.']
+    : score >= 950 ? ['아주 말끔해요', '한입에 넣기 딱 좋은 귤이에요.']
+    : score >= 600 ? ['제법인데요', '조금 남은 귤락은 몸에 좋대요.']
     : ['그래도 귤은 맛있어요', '다음 귤은 조금 더 천천히 당겨 보세요.'];
-  let best = Number(localStorage.getItem('gyulak.longest')) || 0;
-  if (cm > best) { best = cm; localStorage.setItem('gyulak.longest', String(cm)); }
+  const { isBest, place } = score > 0 ? addRank({ kind: kind.name, nick, score, clean, longest }) : {};
   const sec = Math.round((performance.now() - game.began) / 1000);
   $('verdict').textContent = title;
-  $('comment').textContent = text;
-  $('stats').innerHTML = [['깨끗함', `${clean}%`], ['가장 긴 귤락', `${cm.toFixed(1)}cm`], ['최고 기록', `${best.toFixed(1)}cm`],
-    ['끊어짐', `${game.snaps}번`], ['터진 과육', `${game.bursts}곳`], ['시간', `${Math.floor(sec / 60)}분 ${sec % 60}초`]]
+  $('comment').textContent = place && isBest ? `${nick}님, 이 기기에서 ${place}위 기록이에요!` : text;
+  $('stats').innerHTML = [['점수', `${score}점`], ['깨끗함', `${clean}%`], ['가장 긴 귤락', `${longest.toFixed(1)}cm`],
+    ['끊어짐', `${snaps}번`], ['터진 과육', `${bursts}곳`], ['시간', `${Math.floor(sec / 60)}분 ${sec % 60}초`]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('hud').hidden = true;
-  $('hint').textContent = '';
+  $('name').textContent = $('hint').textContent = '';
   $('result').hidden = false;
-  $('next').focus({ preventScroll: true });
+  // 공유는 누른 즉시 열려야 하므로 이미지를 미리 만든다.
+  story = null;
+  const mine = game;
+  $('share').disabled = $('save').disabled = true;
+  makeStory(photograph(), { nick, kindName: kind.name, title, score, clean, longest, snaps }).then((file) => {
+    if (game !== mine) return;
+    story = file;
+    story && ($('share').disabled = $('save').disabled = false);
+    $('share').textContent = canShareImage(file) ? '스토리에 공유하기' : '스토리용 이미지 만들기';
+    $('save').hidden = !canShareImage(file); // 공유가 안 되는 기기에서는 위 버튼이 곧 저장이다
+  });
+  resize();
   sfx.done();
+}
+
+// 세로 스토리 비율로 한 장 찍는다. 화면 크기는 뒤이은 resize()가 되돌린다.
+function photograph() {
+  const ratio = renderer.getPixelRatio();
+  renderer.setPixelRatio(1);
+  renderer.setSize(1080, 1920, false);
+  aim(1080, 1920, 0, 0, 1);
+  renderer.render(scene, camera);
+  const c = document.createElement('canvas');
+  c.width = 1080; c.height = 1920;
+  c.getContext('2d').drawImage(canvas, 0, 0);
+  renderer.setPixelRatio(ratio);
+  return c;
 }
 
 function updateHud() {
   $('clean').textContent = `${Math.floor(game.pith.clean * 100)}%`;
   $('long').textContent = `${game.longest.toFixed(1)}cm`;
   $('snaps').textContent = game.snaps;
-  $('finish').hidden = game.pith.clean < 0.7;
 }
 
 let toastTimer;
@@ -197,23 +260,21 @@ canvas.addEventListener('pointerdown', (e) => {
     const petal = hit?.object.userData.petal;
     if (petal && !petal.done) Object.assign(input, { mode: 'peel', petal, from: petal.target, sx: e.clientX, sy: e.clientY });
   } else if (game.phase === 'pith') {
+    game.goal = null;
+    game.idle = 0;
     const node = pickPith(e.clientX, e.clientY, e.pointerType === 'touch' ? 38 : 26);
     if (node) {
       const at = node.p.clone().applyMatrix4(fruit.matrixWorld);
       const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
-      Object.assign(input, { mode: 'pith', at, normal, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, at), target: node.p.clone(), offset: null });
+      Object.assign(input, { mode: 'pith', at, normal, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, at), target: node.p.clone(), world: at.clone(), offset: null });
       game.tilt = 0;
       game.pith.grab(node);
       input.offset = at.clone().sub(ray.ray.intersectPlane(input.plane, new THREE.Vector3()));
       sfx.pop(0.2);
-      $('grip').classList.add('on');
-      moveGrip(e);
     }
   }
   canvas.classList.toggle('hold', input.mode === 'pith');
 });
-
-function moveGrip(e) { $('grip').style.transform = `translate(${e.clientX}px,${e.clientY}px)`; }
 
 canvas.addEventListener('pointermove', (e) => {
   if (!input) {
@@ -239,16 +300,15 @@ canvas.addEventListener('pointermove', (e) => {
       // 멀리 끌수록 카메라 쪽으로 들어 올려 표면에서 떼어낸다.
       p.addScaledVector(input.normal, Math.min(0.55, p.distanceTo(input.at) * 0.6));
       p.y = Math.max(0.1, p.y);
-      input.target.copy(fruit.worldToLocal(p));
+      input.world.copy(p);
     }
-    moveGrip(e);
   }
   input.x = e.clientX;
   input.y = e.clientY;
 });
 
 function rotate(dx, dy) {
-  if (game.phase === 'peel') { shell.rotation.y += dx; fruit.rotation.y = shell.rotation.y; return; }
+  if (game.phase === 'peel' || game.phase === 'home') { shell.rotation.y += dx; fruit.rotation.y = shell.rotation.y; return; }
   game.tilt = 0;
   const q = new THREE.Quaternion();
   fruit.quaternion.premultiply(q.setFromAxisAngle(_v.set(0, 1, 0), dx)).premultiply(q.setFromAxisAngle(_v.set(1, 0, 0), dy)).normalize();
@@ -258,7 +318,6 @@ function release() {
   if (input?.mode === 'pith') game.pith.drop(fruit.matrixWorld);
   if (input && input.mode !== 'spin') spin.set(0, 0);
   input = null;
-  $('grip').classList.remove('on');
   canvas.classList.remove('hold');
 }
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => { if (input && e.pointerId === input.id) release(); });
@@ -272,18 +331,58 @@ canvas.addEventListener('wheel', (e) => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('finish').onclick = finish;
-$('next').onclick = () => { round++; start(); };
+$('next').onclick = () => { load(); begin(); };
+$('again').onclick = home;
+$('home').onsubmit = (e) => {
+  e.preventDefault();
+  unlock();
+  nick = $('nick').value.trim() || '익명';
+  localStorage.setItem('gyulak.nick', $('nick').value.trim());
+  $('nick').blur();
+  begin();
+};
+KINDS.forEach((k, i) => {
+  const label = document.createElement('label');
+  label.style.cssText = `--skin:${k.skin};--squash:${k.squash}`;
+  label.innerHTML = `<input type="radio" name="kind" value="${i}" ${i === kindIndex ? 'checked' : ''}><i></i>${k.name}<small>${k.level}</small>`;
+  label.firstChild.onchange = () => {
+    kindIndex = i;
+    localStorage.setItem('gyulak.kind', String(i));
+    const typed = $('nick').value;
+    home();
+    $('nick').value = typed;
+    label.firstChild.focus();
+  };
+  $('kinds').append(label);
+});
+$('share').onclick = async () => {
+  const how = await shareImage(story, '귤락 까기 한 판 어때요?');
+  if (how === 'saved') toast('이미지를 저장했어요. 스토리에 올려 보세요');
+};
+$('save').onclick = () => { saveImage(story); toast('이미지를 저장했어요'); };
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(gameUrl()); toast('링크를 복사했어요'); } catch { prompt('이 링크를 복사하세요', gameUrl()); }
+};
 const paintMute = () => { $('mute').textContent = isMuted() ? '소리 켜기' : '소리 끄기'; };
 $('mute').onclick = () => { unlock(); setMuted(!isMuted()); paintMute(); };
 paintMute();
 
-function resize() {
-  renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
-  const dist = Math.max(6.2, 5.2 / camera.aspect) * zoom;
+// sx, sy: 귤을 화면 중심에서 옮길 비율 (오른쪽, 위가 양수)
+function aim(w, h, sx, sy, scale) {
+  camera.aspect = w / h;
+  const dist = Math.max(6.2, 5.2 / camera.aspect) * scale;
   camera.position.set(0, 0.85 + dist * 0.66, dist * 0.75);
   camera.lookAt(0, 0.85, 0);
-  camera.updateProjectionMatrix();
+  camera.setViewOffset(w, h, -sx * w, sy * h, w, h);
+  camera.updateMatrixWorld();
+}
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  const panel = game && (game.phase === 'home' || game.phase === 'done'); // 카드가 귤을 가리지 않게 비켜 둔다
+  if (!panel) aim(innerWidth, innerHeight, 0, 0, zoom);
+  else if (innerWidth <= 760) aim(innerWidth, innerHeight, 0, 0.32, 1.25);
+  else aim(innerWidth, innerHeight, 0.2, 0, 1.1);
 }
 addEventListener('resize', resize);
 
@@ -333,6 +432,36 @@ function handle(ev) {
   updateHud();
 }
 
+const _view = new THREE.Vector3(), _dir = new THREE.Vector3();
+// 알맹이의 dir(로컬) 쪽이 카메라를 향하도록 최대 step 라디안만큼 돌린다.
+function turnToward(dir, step) {
+  _dir.copy(dir).applyQuaternion(fruit.quaternion).normalize();
+  const angle = _dir.angleTo(_view);
+  const axis = new THREE.Vector3().crossVectors(_dir, _view);
+  if (axis.lengthSq() < 1e-8) axis.set(0, 1, 0);
+  fruit.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis.normalize(), Math.min(angle, step))).normalize();
+  return angle;
+}
+
+// 떨어지는 자리가 뒤로 넘어가면 귤을 같이 돌리고, 앞면을 다 까면 남은 쪽을 보여준다.
+function follow(dt) {
+  _view.copy(camera.position).sub(fruit.position).normalize();
+  if (input?.mode === 'pith') {
+    const dir = game.pith.frontDirection();
+    if (!dir) return;
+    const angle = _dir.copy(dir).applyQuaternion(fruit.quaternion).angleTo(_view);
+    if (angle > 0.75) turnToward(dir, dt * Math.min(1.8, (angle - 0.75) * 3));
+    return;
+  }
+  if (input || spin.lengthSq() > 1e-6 || game.tilt > 0) { game.idle = 0; game.goal = null; return; }
+  game.idle += dt;
+  if (!game.goal && game.idle > 0.5) {
+    game.idle = 0;
+    game.goal = game.pith.hiddenDirection(_dir.copy(_view).applyQuaternion(fruit.quaternion.clone().invert()));
+  }
+  if (game.goal && turnToward(game.goal, dt * 1.6) < 0.25) game.goal = null;
+}
+
 const STEP = 1 / 120;
 let last = performance.now();
 let acc = 0;
@@ -349,7 +478,9 @@ function frame(now) {
   if (!input) {
     if (spin.lengthSq() > 1e-7) { rotate(spin.x, spin.y); spin.multiplyScalar(Math.exp(-dt * 5)); }
     if (game.phase === 'done') fruit.rotateOnWorldAxis(_v.set(0, 1, 0), dt * 0.4);
+    if (game.phase === 'home') rotate(dt * 0.25, 0);
   }
+  if (game.phase === 'pith') follow(dt);
   if (game.tilt > 0) {
     const d = Math.min(game.tilt, dt * 1.2);
     game.tilt -= d;
@@ -357,6 +488,7 @@ function frame(now) {
   }
   fruit.updateMatrixWorld();
 
+  if (input?.mode === 'pith') input.target.copy(fruit.worldToLocal(_v.copy(input.world)));
   acc += dt;
   const events = [];
   const gravity = new THREE.Vector3(0, -1, 0).applyQuaternion(fruit.quaternion.clone().invert());
@@ -367,17 +499,13 @@ function frame(now) {
   events.forEach(handle);
   if (game.phase === 'pith' && game.pith.clean > 0.995 && !input) finish();
 
-  const t = game.pith.tension;
-  $('grip').style.setProperty('--t', t.toFixed(3));
-  $('grip').style.setProperty('--c', t > 0.7 ? '#ff6a4a' : '#fff3dc');
   game.pith.draw(fruit.matrixWorld, hover);
   drawJuice(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
-resize();
-start();
+home();
 requestAnimationFrame(frame);
 
 // 자동 테스트와 손맛 조절용

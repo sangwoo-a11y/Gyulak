@@ -18,22 +18,41 @@
   </div>
   <button id="mute" type="button"></button>
 </header>
-<div id="grip" aria-hidden="true"></div>
 <div id="toast" role="status"></div>
 <footer id="hud" hidden>
-  <dl>
+  <dl id="live">
     <div><dt>깨끗함</dt><dd id="clean">0%</dd></div>
     <div><dt>가장 긴 귤락</dt><dd id="long">0cm</dd></div>
     <div><dt>끊어짐</dt><dd id="snaps">0</dd></div>
   </dl>
-  <button id="finish" type="button" hidden>이만하면 됐다</button>
+  <button id="finish" type="button"></button>
 </footer>
-<section id="result" hidden aria-labelledby="verdict">
-  <div>
-    <h2 id="verdict"></h2>
-    <p id="comment"></p>
-    <dl id="stats"></dl>
+<form id="home" class="card" hidden>
+  <h2>귤락</h2>
+  <label for="nick">닉네임</label>
+  <input id="nick" type="text" maxlength="10" autocomplete="nickname" enterkeyhint="go" placeholder="10자까지">
+  <fieldset>
+    <legend>어떤 귤을 깔까요?</legend>
+    <div id="kinds"></div>
+  </fieldset>
+  <section aria-labelledby="ranktitle">
+    <h3 id="ranktitle"></h3>
+    <ol id="ranks"></ol>
+  </section>
+  <button class="main" type="submit">까기 시작</button>
+</form>
+<section id="result" class="card" hidden aria-labelledby="verdict">
+  <h2 id="verdict"></h2>
+  <p id="comment"></p>
+  <dl id="stats"></dl>
+  <button id="share" class="main" type="button">스토리에 공유하기</button>
+  <div class="row">
+    <button id="save" type="button">이미지 저장</button>
+    <button id="copy" type="button">링크 복사</button>
+  </div>
+  <div class="row">
     <button id="next" type="button">하나 더 까기</button>
+    <button id="again" type="button">귤 고르기</button>
   </div>
 </section>
 <noscript>자바스크립트를 켜야 귤을 깔 수 있어요.</noscript>

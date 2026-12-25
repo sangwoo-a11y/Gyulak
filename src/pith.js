@@ -135,6 +135,26 @@ export class Pith {
     node.q.copy(node.p);
   }
 
+  // 잡고 있는 귤락이 지금 떨어지고 있는 자리들의 평균 방향
+  frontDirection() {
+    if (!this.held || this.held.gone) return null;
+    const sum = new THREE.Vector3();
+    for (const n of this.component(this.held, false).nodes) if (n.attached) sum.add(tmp.copy(n.p).normalize());
+    return sum.length() > 0.3 ? sum.normalize() : null;
+  }
+
+  // 보이는 쪽(view)에 귤락이 거의 없을 때만, 가장 많이 남은 방향을 돌려준다.
+  hiddenDirection(view) {
+    const left = this.nodes.filter((n) => !n.gone && n.edges.some((e) => e.alive)).map((n) => n.p.clone().normalize());
+    if (!left.length || left.filter((d) => d.dot(view) > 0.3).length > 5) return null;
+    let best = null, most = 0;
+    for (const d of left) {
+      const count = left.reduce((s, o) => s + (o.dot(d) > 0.7 ? 1 : 0), 0);
+      if (count > most) { most = count; best = d; }
+    }
+    return best;
+  }
+
   // 완전히 떨어진 묶음에서 가장 긴 줄의 길이
   longest(nodes) {
     const far = (from) => {
@@ -257,11 +277,18 @@ export class Pith {
   draw(matrix, hover) {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
     const hot = this.held ? new Set(this.component(this.held, false).edges) : null;
+    // 끊어지기 직전에는 붉어지며 떨린다.
+    const shake = hot ? Math.max(0, this.tension - 0.55) * 0.02 : 0;
+    const now = performance.now();
     const near = !hot && hover ? new Set(hover.edges.flatMap((e) => [e, ...e.a.edges, ...e.b.edges])) : null;
     for (const e of this.edges) {
       if (!e.alive) { m.makeScale(0, 0, 0); this.mesh.setMatrixAt(e.index, m); continue; }
       a.copy(e.a.p); b.copy(e.b.p);
       if (!e.a.world) { a.applyMatrix4(matrix); b.applyMatrix4(matrix); }
+      if (shake && hot.has(e)) {
+        const k = shake * Math.sin(now * 0.09 + e.index * 1.7);
+        a.x += k; b.x += k; a.y += k * 0.6; b.y += k * 0.6;
+      }
       s.subVectors(b, a);
       const len = s.length() || 1e-6;
       q.setFromUnitVectors(UP, s.multiplyScalar(1 / len));
