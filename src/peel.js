@@ -26,6 +26,8 @@ export class Peel {
   constructor(kind, random, centerY) {
     this.group = new THREE.Group();
     this.squash = kind.squash;
+    this.neck = kind.neck || 0; // 한라봉처럼 솟은 꼭지
+    this.centerY = centerY;
     this.floor = -centerY + 0.015;
     // 껍질은 꼭대기에서 바닥으로 벌어지며 꽃 모양으로 남는다.
     this.len = Math.PI / NS;
@@ -89,13 +91,33 @@ export class Peel {
     return petal;
   }
 
+  bump(phi) { return 1 + this.neck * Math.exp(-((phi / 0.36) ** 2)); }
+
+  // 다 벗겨진 껍질이 깔린 식탁의 높이 (월드 좌표)
+  heightAt(x, z) {
+    const flat = (this.flat ??= this.profile(1));
+    const t = Math.atan2(z, x) + this.group.parent.rotation.y;
+    const slot = (Math.PI * 2) / PETALS;
+    const index = Math.floor((((t / slot) % PETALS) + PETALS) % PETALS);
+    const dt = t - (Math.floor(t / slot) + 0.5) * slot;
+    const r = Math.hypot(x, z) * Math.cos(dt), side = Math.abs(Math.hypot(x, z) * Math.sin(dt));
+    const j = flat.findIndex((q) => q.x >= r);
+    if (j < 0) return 0;
+    const s = j / NS;
+    const rho = Math.sin(Math.PI * (1 - s)) * this.bump(Math.PI * (1 - s));
+    const half = (this.cut(index + 1, s) - this.cut(index, s)) / 2;
+    if (side > rho * Math.sin(half)) return 0;
+    return this.centerY + flat[j].y + 0.45 * (rho - Math.sqrt(Math.max(0, rho * rho - side * side)));
+  }
+
   // 단면 곡선: 붙어 있는 부분은 구를 따라가고, 떨어진 부분은 바깥으로 말린다.
   profile(p) {
     const front = (1 - p) * NS;
     const pts = [];
     const surf = (s) => {
       const phi = Math.PI * (1 - s / NS);
-      return [Math.sin(phi), Math.cos(phi) * this.squash];
+      const k = this.bump(phi);
+      return [Math.sin(phi) * k, Math.cos(phi) * this.squash * k];
     };
     let [x, y] = surf(front);
     const f2 = surf(Math.min(NS, front + 0.01)), f1 = surf(Math.max(0, front - 0.01));
@@ -129,7 +151,7 @@ export class Peel {
       const t0 = this.cut(index, s);
       const t1 = this.cut(index + 1, s);
       const mid = ((index + 0.5) / PETALS) * Math.PI * 2;
-      const rho = Math.sin(Math.PI * (1 - s));
+      const rho = Math.sin(Math.PI * (1 - s)) * this.bump(Math.PI * (1 - s));
       const nx = Math.sin(q.a), ny = -Math.cos(q.a); // 바깥 법선
       for (let i = 0; i <= NU; i++) {
         const dt = t0 + ((t1 - t0) * i) / NU - mid;

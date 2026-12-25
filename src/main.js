@@ -3,13 +3,13 @@ import { rng, makeFlesh, bruise } from './shape.js';
 import { Peel } from './peel.js';
 import { Pith } from './pith.js';
 import { online, topRanks, addRank, topOnline, submitOnline } from './rank.js';
-import { makeStory, shareImage, saveImage, canShareImage, gameUrl } from './share.js';
+import { makeStory, shareImage } from './share.js';
 import { sfx, unlock, isMuted, setMuted } from './audio.js';
 
 const KINDS = [
   { name: '노지 감귤', level: '쉬움', squash: 0.82, skin: '#f0801a', flesh: '#f47a10', pale: '#ffc070', strength: 1.1, density: 4 },
   { name: '타이벡 감귤', level: '보통', squash: 0.78, skin: '#ee6a12', flesh: '#f0640c', pale: '#ffae5e', strength: 0.92, density: 5 },
-  { name: '한라봉', level: '어려움', squash: 0.95, skin: '#f39a26', flesh: '#f78f1c', pale: '#ffd083', strength: 0.8, density: 6 },
+  { name: '한라봉', level: '어려움', squash: 0.95, neck: 0.2, skin: '#f39a26', flesh: '#f78f1c', pale: '#ffd083', strength: 0.8, density: 6 },
 ];
 const CENTER_Y = 0.98;
 const $ = (id) => document.getElementById(id);
@@ -107,8 +107,10 @@ function load() {
   spin.set(0, 0);
   hover = null;
   input = null;
+  const peel = new Peel(kind, random, CENTER_Y);
+  const table = { center: fruit.position, heightAt: (x, z) => peel.heightAt(x, z) };
   game = {
-    kind, phase: 'home', flesh: makeFlesh(kind), peel: new Peel(kind, random, CENTER_Y), pith: new Pith(kind, random),
+    kind, phase: 'home', flesh: makeFlesh(kind), peel, pith: new Pith(kind, random, table),
     longest: 0, snaps: 0, bursts: 0, began: 0, tilt: 0, tornSound: 0, idle: 0, goal: null,
   };
   fruit.add(game.flesh);
@@ -135,10 +137,16 @@ function begin() {
   $('name').textContent = game.kind.name;
   $('hint').textContent = '껍질을 잡고 끌어내려 벗기세요. 빈 곳을 끌면 귤이 돌아가요.';
   $('hud').hidden = false;
-  $('live').hidden = true;
+  $('live').classList.add('only-time');
+  game.began = performance.now();
   $('finish').textContent = '나가기';
   resize();
 }
+
+const clock = () => {
+  const s = Math.floor((performance.now() - game.began) / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 async function paintRanks() {
   const { name } = KINDS[kindIndex];
@@ -165,10 +173,9 @@ function listRanks(title, list, empty = '아직 기록이 없어요. 첫 기록�
 
 function toPith() {
   game.phase = 'pith';
-  game.began = performance.now();
   game.tilt = 0.75; // 꼭지 쪽이 보이게 기울인다
   $('hint').textContent = '귤락 끝을 잡고 천천히 당기세요. 결을 따라 접어 넘기면 길게 떨어져요.';
-  $('live').hidden = false;
+  $('live').classList.remove('only-time');
   $('finish').textContent = '여기까지 까기';
 }
 
@@ -188,10 +195,9 @@ function finish() {
     : ['그래도 귤은 맛있어요', '다음 귤은 조금 더 천천히 당겨 보세요.'];
   const { isBest, place } = score > 0 ? addRank({ kind: kind.name, nick, score, clean, longest }) : {};
   const sec = Math.round((performance.now() - game.began) / 1000);
-  $('verdict').textContent = title;
+  $('verdict').textContent = `${score}점`;
   $('comment').textContent = place && isBest ? `${nick}님, 이 기기에서 ${place}위 기록이에요!` : text;
-  $('stats').innerHTML = [['점수', `${score}점`], ['깨끗함', `${clean}%`], ['가장 긴 귤락', `${longest.toFixed(1)}cm`],
-    ['끊어짐', `${snaps}번`], ['터진 과육', `${bursts}곳`], ['시간', `${Math.floor(sec / 60)}분 ${sec % 60}초`]]
+  $('stats').innerHTML = [['깨끗함', `${clean}%`], ['가장 긴 귤락', `${longest.toFixed(1)}cm`], ['시간', clock()]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('hud').hidden = true;
   $('name').textContent = $('hint').textContent = '';
@@ -206,13 +212,11 @@ function finish() {
       (e) => { console.warn(e); return '온라인 랭킹에 올리지 못했어요. 기록은 이 기기에 남겼어요.'; },
     ).then((msg) => { if (game === mine) $('comment').textContent = msg; });
   }
-  $('share').disabled = $('save').disabled = true;
+  $('share').disabled = true;
   makeStory(photograph(), { nick, kindName: kind.name, title, score, clean, longest, snaps }).then((file) => {
     if (game !== mine) return;
     story = file;
-    story && ($('share').disabled = $('save').disabled = false);
-    $('share').textContent = canShareImage(file) ? '스토리에 공유하기' : '스토리용 이미지 만들기';
-    $('save').hidden = !canShareImage(file); // 공유가 안 되는 기기에서는 위 버튼이 곧 저장이다
+    $('share').disabled = !file;
   });
   resize();
   sfx.done();
@@ -349,7 +353,6 @@ canvas.addEventListener('wheel', (e) => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('finish').onclick = finish;
-$('next').onclick = () => { load(); begin(); };
 $('again').onclick = home;
 $('home').onsubmit = (e) => {
   e.preventDefault();
@@ -359,10 +362,22 @@ $('home').onsubmit = (e) => {
   $('nick').blur();
   begin();
 };
+// 시작 화면에서 고르는 귤 그림
+function drawing(k) {
+  const ry = 38 * k.squash, top = 56 - ry;
+  const body = k.neck
+    ? `M50 ${top - 7}c9 0 10 8 17 12 13 6 23 17 23 ${ry - 4}a40 ${ry} 0 0 1-80 0c0-${ry - 21} 10-${ry - 10} 23-${ry - 4} 7-4 8-12 17-12z`
+    : `M50 ${top + 2}c26-6 40 14 40 ${ry - 2}a40 ${ry} 0 0 1-80 0c0-${ry - 16} 14-${ry + 4} 40-${ry - 2}z`;
+  const y = k.neck ? top - 7 : top + 2;
+  const pores = [[30, 62], [42, 76], [58, 66], [70, 78], [74, 58], [52, 50], [36, 48], [24, 74], [62, 86]];
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><path class="body" d="${body}"/><ellipse cx="34" cy="${top + 21}" rx="11" ry="6" transform="rotate(-32 34 ${top + 21})" fill="#fff" opacity=".45"/>`
+    + pores.map(([x, py]) => `<circle cx="${x}" cy="${py}" r="1.3" fill="#8a3c00" opacity=".35"/>`).join('')
+    + `<path d="M50 ${y + 1}q-1-6 1-9" stroke="#5d6d2c" stroke-width="4" stroke-linecap="round" fill="none"/><path d="M52 ${y - 4}q12-13 27-6-10 13-27 6z" fill="#6f9138"/></svg>`;
+}
 KINDS.forEach((k, i) => {
   const label = document.createElement('label');
-  label.style.cssText = `--skin:${k.skin};--squash:${k.squash}`;
-  label.innerHTML = `<input type="radio" name="kind" value="${i}" ${i === kindIndex ? 'checked' : ''}><i></i>${k.name}<small>${k.level}</small>`;
+  label.style.cssText = `--skin:${k.skin}`;
+  label.innerHTML = `<input type="radio" name="kind" value="${i}" ${i === kindIndex ? 'checked' : ''}>${drawing(k)}${k.name}<small>${k.level}</small>`;
   label.firstChild.onchange = () => {
     kindIndex = i;
     localStorage.setItem('gyulak.kind', String(i));
@@ -376,10 +391,6 @@ KINDS.forEach((k, i) => {
 $('share').onclick = async () => {
   const how = await shareImage(story, '귤락 까기 한 판 어때요?');
   if (how === 'saved') toast('이미지를 저장했어요. 스토리에 올려 보세요');
-};
-$('save').onclick = () => { saveImage(story); toast('이미지를 저장했어요'); };
-$('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText(gameUrl()); toast('링크를 복사했어요'); } catch { prompt('이 링크를 복사하세요', gameUrl()); }
 };
 const paintMute = () => { $('mute').textContent = isMuted() ? '소리 켜기' : '소리 끄기'; };
 $('mute').onclick = () => { unlock(); setMuted(!isMuted()); paintMute(); };
@@ -514,7 +525,9 @@ function frame(now) {
     acc -= STEP;
     game.pith.step(STEP, input?.mode === 'pith' ? input.target : null, gravity, events);
   }
+  if (events.length) game.pith.shed(fruit.matrixWorld);
   events.forEach(handle);
+  if (game.phase === 'peel' || game.phase === 'pith') $('time').textContent = clock();
   if (game.phase === 'pith' && game.pith.clean > 0.995 && !input) finish();
 
   game.pith.draw(fruit.matrixWorld, hover);

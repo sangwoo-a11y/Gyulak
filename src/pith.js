@@ -20,12 +20,14 @@ const tmp = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 export class Pith {
-  constructor(kind, random) {
+  constructor(kind, random, table = { center: new THREE.Vector3(), heightAt: () => 0 }) {
+    this.table = table; // 귤의 중심과 식탁(껍질 포함) 높이
     this.squash = kind.squash;
     this.strength = kind.strength;
     this.nodes = [];
     this.edges = [];
     this.held = null;
+    this.fallen = [];
     this.tension = 0; // 0~1, 1이면 끊어진다
     this.build(random, kind.density);
     this.total = this.edges.reduce((s, e) => s + e.rest, 0);
@@ -46,7 +48,7 @@ export class Pith {
 
   addNode(theta, phi) {
     const p = fleshPoint(theta, phi, this.squash, LIFT);
-    const node = { p, q: p.clone(), theta, phi, attached: true, glue: 1, edges: [], gone: false, world: false, sleep: 0 };
+    const node = { p, q: p.clone(), theta, phi, attached: true, glue: 1, edges: [], gone: false, world: false, group: null, landed: false };
     this.nodes.push(node);
     return node;
   }
@@ -174,34 +176,58 @@ export class Pith {
     return far(far(nodes[0])[0])[1];
   }
 
-  // 손을 놓으면 떨어진 묶음을 월드 좌표로 넘겨 식탁에 떨어뜨린다.
+  // 손을 놓는다. 다 떨어진 귤락이면 식탁으로 떨어진다.
   drop(matrix) {
     const node = this.held;
     this.held = null;
     this.tension = 0;
-    if (!node || !node.gone) return;
-    for (const n of this.component(node).nodes) {
+    if (node?.gone) this.toWorld(this.component(node).nodes, matrix);
+    this.shed(matrix);
+  }
+
+  // 중간이 끊어져 어디에도 붙어 있지 않게 된 조각을 찾아 떨어뜨린다.
+  shed(matrix) {
+    const seen = new Set();
+    for (const n of this.nodes) {
+      if (n.attached || n.gone || seen.has(n)) continue;
+      const { nodes } = this.component(n);
+      nodes.forEach((o) => seen.add(o));
+      if (nodes.some((o) => o.attached || o === this.held)) continue;
+      nodes.forEach((o) => (o.gone = true));
+      this.toWorld(nodes, matrix);
+    }
+  }
+
+  toWorld(nodes, matrix) {
+    const slide = new THREE.Vector3();
+    const group = { slide, nodes, still: 0, age: 0 }; // 한 줄 전체가 함께 미끄러지고(갈수록 세게) 함께 멈춘다
+    this.fallen.push(group);
+    for (const n of nodes) {
       if (n.world) continue;
       const v = tmp.subVectors(n.p, n.q).clampLength(0, 0.02).clone();
       n.p.applyMatrix4(matrix);
       n.q.copy(n.p).sub(v);
       n.world = true;
-      n.sleep = 2.5;
+      n.group = group;
+      slide.add(n.p);
     }
+    slide.y = 0;
+    if (slide.lengthSq() < 1e-4) slide.z = 1;
+    slide.normalize();
   }
 
   step(dt, target, gravity, events) {
     // 화면 갱신이 느려도 손끝이 순간이동하지 않게 한다.
     if (target && this.held) target = this.finger.lerp(target, 0.25);
-    const active = this.nodes.filter((n) => !n.attached && (!n.world || n.sleep > 0));
+    const active = this.nodes.filter((n) => !n.attached && (!n.world || n.group.still < 0.5));
     if (!active.length) { this.tension = 0; return; }
     const g = tmp.clone();
     for (const n of active) {
       if (n === this.held) { n.q.copy(n.p); n.p.lerp(target, 0.4); continue; }
-      const damp = 0.965;
+      const damp = n.world ? 0.985 : 0.965; // 떨어질 때는 망설이지 않게
       const vx = (n.p.x - n.q.x) * damp, vy = (n.p.y - n.q.y) * damp, vz = (n.p.z - n.q.z) * damp;
       n.q.copy(n.p);
-      if (n.world) { g.set(0, -TUNE.gravity, 0); n.sleep -= dt; } else g.copy(gravity).multiplyScalar(TUNE.gravity);
+      if (n.world) { g.set(0, -TUNE.gravity, 0); } else g.copy(gravity).multiplyScalar(TUNE.gravity);
       n.p.x += vx + g.x * dt * dt;
       n.p.y += vy + g.y * dt * dt;
       n.p.z += vz + g.z * dt * dt;
@@ -215,14 +241,39 @@ export class Pith {
         if (!w) continue;
         tmp.subVectors(e.b.p, e.a.p);
         const d = tmp.length() || 1e-6;
+        // 떨어진 귤락은 실처럼 당길 때만 버틴다. 밀 때도 버티면 아치로 서서 떠 보인다.
+        if (e.a.world && d < e.rest) continue;
         tmp.multiplyScalar((d - e.rest) / d / w);
         e.a.p.addScaledVector(tmp, wa);
         e.b.p.addScaledVector(tmp, -wb);
       }
     for (const n of active) {
       if (n.world) {
-        if (n.p.y < 0.075) { n.p.y = 0.075; n.q.x += (n.p.x - n.q.x) * 0.5; n.q.z += (n.p.z - n.q.z) * 0.5; }
+        // 알맹이 위에 얹히지 않고 옆으로 미끄러져 내려온다.
+        const off = tmp.subVectors(n.p, this.table.center);
+        const d = off.length();
+        if (d < 0.97) {
+          n.p.addScaledVector(off, 0.97 / Math.max(d, 1e-3) - 1).addScaledVector(n.group.slide, 0.01 * (1 + n.group.age * 2));
+          n.landed = false;
+          continue;
+        }
+        // 줄끼리 튕겨 계속 떠 있지 않도록, 떨어지는 동안은 내려가기만 한다.
+        if (n.p.y > n.q.y) n.p.y = n.q.y;
+        // 들린 껍질 끝보다 아래에 있으면 껍질 밑으로 들어간 것이다.
+        const top = this.table.heightAt(n.p.x, n.p.z);
+        const floor = (n.q.y > top - 0.04 ? top : 0) + 0.012;
+        n.landed = n.p.y <= floor + 0.004;
+        if (n.p.y <= floor) {
+          n.p.y = n.q.y = floor;
+          n.q.x += (n.p.x - n.q.x) * 0.5;
+          n.q.z += (n.p.z - n.q.z) * 0.5;
+        }
       } else pushOutside(n.p, this.squash, LIFT);
+    }
+    // 모든 마디가 바닥에 닿거나 껍질에 걸쳐 멎은 뒤에만 멈춘다. 떨어지는 중에는 멈추지 않는다.
+    for (const f of this.fallen) if (f.still < 0.5) {
+      f.age += dt;
+      f.still = f.nodes.every((n) => n.landed || (f.age > 1.5 && n.p.distanceTo(n.q) < 0.0015)) ? f.still + dt : 0;
     }
     if (this.held && !this.held.gone) this.pull(dt, target, events);
     else this.tension = 0;
