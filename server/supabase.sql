@@ -18,9 +18,13 @@ create index if not exists gyulak_scores_rank on public.gyulak_scores (kind, sco
 alter table public.gyulak_scores enable row level security;
 revoke all on public.gyulak_scores from public, anon, authenticated;
 
+-- 예전 점수식을 쓰던 함수가 있으면 치운다.
+drop function if exists public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int);
+
 create or replace function public.gyulak_submit_score(
   p_player uuid, p_kind text, p_nick text,
-  p_clean int, p_longest numeric, p_snaps int, p_bursts int, p_seconds int
+  p_clean int, p_longest numeric, p_snaps int, p_bursts int, p_seconds int,
+  p_longs int default 0  -- 5cm 이상 뽑은 귤락 수
 ) returns table (score int, place int, best boolean)
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -38,13 +42,18 @@ begin
      or p_snaps is null or p_snaps not between 0 and 1000
      or p_bursts is null or p_bursts not between 0 and p_snaps
      or p_seconds is null or p_seconds < p_clean * 0.12
+     or p_longs is null or p_longs not between 0 and 25
+     or (p_longs > 0 and p_longest < 5)
   then
     raise exception 'invalid score' using errcode = '22023';
   end if;
   if v_nick = '' then v_nick := '익명'; end if;
 
-  -- 점수는 서버에서 다시 계산한다. src/main.js의 식과 같아야 한다.
-  v_score := greatest(0, round(p_clean * 10 + p_longest * 20 - p_snaps * 5 - p_bursts * 40))::int;
+  -- 점수는 서버에서 다시 계산한다. src/score.js의 식과 같아야 한다.
+  v_score := greatest(0, round(
+    p_clean * 10 + p_longest * 20 + p_longs * 50
+    + case when p_clean >= 90 then greatest(0, 300 - p_seconds) else 0 end
+    - p_snaps * 5 - p_bursts * 40))::int;
 
   select s.score into v_old from public.gyulak_scores s where s.player = p_player and s.kind = p_kind;
 
@@ -75,9 +84,9 @@ language sql stable security definer set search_path = '' as $$
   limit least(greatest(coalesce(p_limit, 10), 1), 50)
 $$;
 
-revoke all on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int) from public;
+revoke all on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int, int) from public;
 revoke all on function public.gyulak_top_scores(text, int) from public;
-grant execute on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int) to anon, authenticated;
+grant execute on function public.gyulak_submit_score(uuid, text, text, int, numeric, int, int, int, int) to anon, authenticated;
 grant execute on function public.gyulak_top_scores(text, int) to anon, authenticated;
 
 notify pgrst, 'reload schema';

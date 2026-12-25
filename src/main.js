@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { rng, makeFlesh, bruise } from './shape.js';
 import { Peel } from './peel.js';
 import { Pith } from './pith.js';
+import { scoreOf, LONG_CM, LONG_BONUS } from './score.js';
 import { online, topRanks, addRank, topOnline, submitOnline } from './rank.js';
 import { makeStory, shareImage } from './share.js';
 import { sfx, unlock, isMuted, setMuted } from './audio.js';
@@ -111,7 +112,7 @@ function load() {
   const table = { center: fruit.position, heightAt: (x, z) => peel.heightAt(x, z) };
   game = {
     kind, phase: 'home', flesh: makeFlesh(kind), peel, pith: new Pith(kind, random, table),
-    longest: 0, snaps: 0, bursts: 0, began: 0, tilt: 0, tornSound: 0, idle: 0, goal: null,
+    longest: 0, longs: 0, snaps: 0, bursts: 0, began: 0, tilt: 0, tornSound: 0, idle: 0, goal: null,
   };
   fruit.add(game.flesh);
   shell.add(game.peel.group);
@@ -196,19 +197,18 @@ function finish() {
   release();
   game.phase = 'done';
   const clean = Math.round(game.pith.clean * 100);
-  const { snaps, bursts, kind } = game;
+  const { snaps, bursts, longs, kind } = game;
   const longest = Math.round(game.longest * 10) / 10;
-  // server/supabase.sql의 식과 같아야 한다.
-  const score = Math.max(0, Math.round(clean * 10 + longest * 20 - snaps * 5 - bursts * 40));
-  const [title, text] = score >= 1150 ? ['귤락의 장인', '이 귤은 아까워서 못 먹겠어요.']
-    : score >= 950 ? ['아주 말끔해요', '한입에 넣기 딱 좋은 귤이에요.']
-    : score >= 600 ? ['제법인데요', '조금 남은 귤락은 몸에 좋대요.']
+  const sec = Math.round((performance.now() - game.began) / 1000);
+  const score = scoreOf({ clean, longest, longs, seconds: sec, snaps, bursts });
+  const [title, text] = score >= 1550 ? ['귤락의 장인', '이 귤은 아까워서 못 먹겠어요.']
+    : score >= 1250 ? ['아주 말끔해요', '한입에 넣기 딱 좋은 귤이에요.']
+    : score >= 750 ? ['제법인데요', '조금 남은 귤락은 몸에 좋대요.']
     : ['그래도 귤은 맛있어요', '다음 귤은 조금 더 천천히 당겨 보세요.'];
   const { isBest, place } = score > 0 ? addRank({ kind: kind.name, nick, score, clean, longest }) : {};
-  const sec = Math.round((performance.now() - game.began) / 1000);
   $('verdict').textContent = `${score}점`;
   $('comment').textContent = place && isBest ? `${nick}님, 이 기기에서 ${place}위 기록이에요!` : text;
-  $('stats').innerHTML = [['깨끗함', `${clean}%`], ['가장 긴 귤락', `${longest.toFixed(1)}cm`], ['시간', clock()]]
+  $('stats').innerHTML = [['깨끗함', `${clean}%`], ['최장', `${longest.toFixed(1)}cm`], [`${LONG_CM}cm 이상`, `${longs}개`], ['시간', clock()]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('hud').hidden = true;
   $('name').textContent = $('hint').textContent = '';
@@ -218,7 +218,7 @@ function finish() {
   const mine = game;
   if (online && clean > 0) {
     $('comment').textContent = '온라인 랭킹에 올리는 중이에요.';
-    submitOnline({ kind: kind.name, nick, clean, longest, snaps, bursts, seconds: sec }).then(
+    submitOnline({ kind: kind.name, nick, clean, longest, longs, snaps, bursts, seconds: sec }).then(
       (r) => (r.best ? `${nick}님, 전체 ${r.place}위 기록이에요!` : `내 최고 기록은 전체 ${r.place}위예요.`),
       (e) => { console.warn(e); return '온라인 랭킹에 올리지 못했어요. 기록은 이 기기에 남겼어요.'; },
     ).then((msg) => { if (game === mine) $('comment').textContent = msg; });
@@ -491,7 +491,10 @@ function handle(ev) {
   } else if (ev.type === 'free') {
     if (ev.length > game.longest) game.longest = ev.length;
     if (ev.length > 1) sfx.free(ev.length);
-    if (ev.length >= 4) toast(`${ev.length.toFixed(1)}cm!`);
+    if (ev.length >= LONG_CM) {
+      game.longs++;
+      toast(`${ev.length.toFixed(1)}cm! +${LONG_BONUS}점`);
+    }
   }
   updateHud();
 }

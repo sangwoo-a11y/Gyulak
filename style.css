@@ -56,7 +56,7 @@ fieldset { border:0; padding:0; min-width:0; }
 #ranks span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #live.only-time>:not(#timebox) { display:none; }
 #verdict { font-size:40px !important; }
-#stats { flex-wrap:wrap; gap:12px 28px; margin:16px 0 20px; }
+#stats { flex-wrap:wrap; gap:12px 24px; margin:16px 0 20px; }
 @media (max-width:760px) {
   .card { top:auto; bottom:max(12px,env(safe-area-inset-bottom)); left:12px; right:12px; width:auto; max-width:480px; margin:0 auto; transform:none; padding:20px; max-height:68%; }
   .card h2 { font-size:24px; }

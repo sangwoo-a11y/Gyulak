@@ -18,6 +18,7 @@ python3 -m http.server 8000
 | `src/peel.js` | 껍질 조각과 말리는 변형 |
 | `src/pith.js` | 귤락 그물, 장력·떨어짐·끊어짐 물리 (`TUNE`에서 손맛 조절) |
 | `src/audio.js` | 합성 효과음 |
+| `src/score.js` | 점수식 (`server/supabase.sql`과 같아야 함) |
 | `src/rank.js` | 랭킹. `src/config.js`를 채우면 온라인, 비우면 이 기기에만 저장 |
 | `src/share.js` | 스토리용 이미지와 공유 |
 | `src/main.js` | 장면, 입력, 진행, 점수 |

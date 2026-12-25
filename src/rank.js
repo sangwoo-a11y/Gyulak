@@ -37,7 +37,7 @@ async function call(name, args) {
     body: JSON.stringify(args),
     signal: AbortSignal.timeout(8000),
   });
-  if (!res.ok) throw new Error(`rank ${name}: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`rank ${name}: ${res.status}`), { status: res.status });
   return res.json();
 }
 
@@ -51,9 +51,15 @@ export const topOnline = (kind, n) => call('gyulak_top_scores', { p_kind: kind, 
 
 // 반환값: { score, place, best }
 export async function submitOnline(r) {
-  const [row] = await call('gyulak_submit_score', {
+  const args = {
     p_player: playerId(), p_kind: r.kind, p_nick: r.nick, p_clean: r.clean,
     p_longest: r.longest, p_snaps: r.snaps, p_bursts: r.bursts, p_seconds: r.seconds,
-  });
-  return row;
+  };
+  try {
+    return (await call('gyulak_submit_score', { ...args, p_longs: r.longs }))[0];
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    // 서버에 새 supabase.sql을 아직 실행하지 않았으면 예전 방식으로라도 남긴다.
+    return (await call('gyulak_submit_score', args))[0];
+  }
 }
